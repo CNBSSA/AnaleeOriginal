@@ -107,3 +107,54 @@ def read_only_allowed(method, endpoint):
     if (method or "").upper() not in SAFE_METHODS:
         return False
     return (endpoint or "") not in NON_READ_GET_ENDPOINTS
+
+
+#: Writes that finish initial company setup on the standalone door (WO #11022).
+#: Non-entitled users (e.g. ``login_only`` self-registrations) must still be
+#: able to save company settings, provision a bank account, and land their
+#: first statement — once that journey is done the commercial write block
+#: applies again.
+SETUP_FUNNEL_WRITE_ENDPOINTS = frozenset({
+    "main.company_settings",
+    "bank_statements.upload",
+    "ocr.upload_statement",
+})
+
+
+def company_setup_complete(user_id: int) -> bool:
+    """True when entity is chosen and at least one active bank account exists."""
+    from models import Account, CompanySettings
+
+    settings = CompanySettings.query.filter_by(user_id=user_id).first()
+    if not settings or not settings.entity_id:
+        return False
+    return Account.query.filter(
+        Account.user_id == user_id,
+        Account.link.like("ca.810%"),
+        Account.is_active.is_(True),
+    ).first() is not None
+
+
+def setup_funnel_write_allowed(method, endpoint, user) -> bool:
+    """May a non-entitled user POST to finish (or start) company setup?
+
+    Allows company settings until entity+bank accounts exist, and allows the
+    first bank-statement upload (CSV/Excel or OCR) before any file is stored.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if (method or "").upper() not in ("POST", "PUT", "PATCH"):
+        return False
+    ep = endpoint or ""
+    if ep not in SETUP_FUNNEL_WRITE_ENDPOINTS:
+        return False
+    uid = user.id
+    if ep == "main.company_settings":
+        return not company_setup_complete(uid)
+    if ep in ("bank_statements.upload", "ocr.upload_statement"):
+        if not company_setup_complete(uid):
+            return True
+        from models import UploadedFile
+
+        return UploadedFile.query.filter_by(user_id=uid).count() == 0
+    return False
