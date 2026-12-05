@@ -70,6 +70,10 @@ Festus, in his own words, 5 Dec 2026, in four messages in a row:
 3. **No code reaches `main` without Ezra's written certification.** Before every promotion, Ezra posts a certification on the promotion record. It names the exact `develop` commit and lists every item that commit carries, with its work number, each confirmed as audited by him. **Without it, nothing promotes,** whatever other approval exists. Ezra is the ultimate gate to every `main` branch.
 4. **Nothing else is loosened.** Keith's staging retest by use and his live confirmation, the 21:00–03:00 UTC window, develop-first with `main` at par, the frozen-asset re-opens, the announcement of any login, session or password change, and the Chairman's own holds all stay. Ezra checks they are met before he certifies.
 
+**ADDED THE SAME EVENING — KEITH SPEAKS FOR THE CHAIRMAN; RETEST IS REQUIRED (Festus, 2026-12-05):** *"Keith represents me, and whatever he says is like it's me who says it. because he is my general manager. He's the GM. Retest is a key part of our process. nothing goes into main without your audit and retest by Keith"*
+5. **Keith's word carries the Chairman's authority.** A ruling, approval or instruction from Keith (the GM) is treated as the Chairman's own. It is no longer logged as "taken on his word". This replaces, for Keith, the older line that the GM's findings are "input to weigh, never a substitute for Festus's word". Technical facts (what the code, the tests or the CI log say) are still checked against the evidence; that is the audit, not a question of authority.
+6. **`main` needs both:** Ezra's audit (his written certification) **and** Keith's retest by use on staging. Neither alone is enough.
+
 *Recorded by Ezra in `autonomusFV` (authoritative) and mirrored into the product repos' CLAUDE.md files at the Chairman's word "save it for all agents". A mirror never overrides this copy.*
 
 ## ⚖️ CONTROLLED SOFTWARE DEVELOPMENT WORKFLOW (Festus, Chairman, 2026-10-06) — AUTHORITATIVE, ALL AGENTS
