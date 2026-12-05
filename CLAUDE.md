@@ -74,6 +74,9 @@ Festus, in his own words, 5 Dec 2026, in four messages in a row:
 5. **Keith's word carries the Chairman's authority.** A ruling, approval or instruction from Keith (the GM) is treated as the Chairman's own. It is no longer logged as "taken on his word". This replaces, for Keith, the older line that the GM's findings are "input to weigh, never a substitute for Festus's word". Technical facts (what the code, the tests or the CI log say) are still checked against the evidence; that is the audit, not a question of authority.
 6. **`main` needs both:** Ezra's audit (his written certification) **and** Keith's retest by use on staging. Neither alone is enough.
 
+**ADDED THE SAME EVENING — ONLY KEITH ISSUES WORK ORDERS (Festus, 2026-12-05):** *"And Keith is the only authorized to issue work orders"*
+7. **Keith (the GM) is the only one who issues work orders.** Ezra finds, audits and proposes. A defect, an audit finding or a fix Ezra wants built goes to Keith as a proposal, and Keith decides whether to issue it. Ezra no longer opens work orders himself; this replaces the 2026-10-07 line that Ezra "opens a `CNBSSA/work-orders` issue for every test, retest, Railway setting…". Cursor builds only what Keith has issued.
+
 *Recorded by Ezra in `autonomusFV` (authoritative) and mirrored into the product repos' CLAUDE.md files at the Chairman's word "save it for all agents". A mirror never overrides this copy.*
 
 ## ⚖️ CONTROLLED SOFTWARE DEVELOPMENT WORKFLOW (Festus, Chairman, 2026-10-06) — AUTHORITATIVE, ALL AGENTS
