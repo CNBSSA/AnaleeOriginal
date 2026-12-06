@@ -55,6 +55,11 @@ from services.entity_chart_schema import (
     ensure_entity_chart_schema,
     prepare_subscriber_chart_access,
 )
+from services.company_settings_access import (
+    configuration_error_message,
+    configuration_redirect,
+    require_company_settings,
+)
 from ai_insights import FinancialInsightsGenerator
 from maintenance_monitor import MaintenanceMonitor
 from alert_system import AlertSystem
@@ -1130,10 +1135,13 @@ def predict_account_route():
 def financial_insights():
     """Financial insights view showing detailed analysis"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
@@ -1181,10 +1189,13 @@ def generate_insights():
     """Generate AI-powered financial insights"""
     try:
         # Get transactions for the current financial year
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
@@ -1705,10 +1716,13 @@ def process_transaction_rows(df, uploaded_file, user):
 def generate_insights_api():
     try:
         # Get transactions for the current financial year
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            return jsonify({'error': 'Please configure company settings first.'}), 400
-            
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            if configuration_error_message(exc):
+                return jsonify({'error': 'Please configure company settings first.'}), 400
+            raise
+
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
 
