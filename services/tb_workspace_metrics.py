@@ -14,7 +14,12 @@ from reports.routes import (
     INCOME_CATEGORY,
     _account_category,
 )
-from reports.trial_balance_service import BANK_LINK_PREFIXES, load_trial_balance
+from reports.trial_balance_service import (
+    BANK_LINK_PREFIXES,
+    SUSPENSE_LINK,
+    SUSPENSE_NAME,
+    load_trial_balance,
+)
 from services.workspace_fy import bounds_for_fy_start
 
 
@@ -39,6 +44,7 @@ def trial_balance_metrics_for_fy(
             'total_expenses': 0.0,
             'net': 0.0,
             'bank_balances_by_link': {},
+            'suspense_liability': 0.0,
             'ctx': None,
         }
 
@@ -60,10 +66,16 @@ def trial_balance_metrics_for_fy(
         if category == ASSET_CATEGORY and _link_is_bank(link):
             bank_balances[link] = float(amount)
 
+    suspense_amount = amounts_by_link.get(SUSPENSE_LINK, Decimal('0'))
+    # Credit suspense: bank side posted, P&L not yet — nets out of net assets.
+    suspense_liability = float(-suspense_amount) if suspense_amount < 0 else 0.0
+
     return {
         'total_income': float(total_income),
         'total_expenses': float(total_expenses),
         'net': float(total_income - total_expenses),
         'bank_balances_by_link': bank_balances,
+        'suspense_liability': suspense_liability,
+        'suspense_name': SUSPENSE_NAME,
         'ctx': ctx,
     }

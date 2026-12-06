@@ -672,10 +672,15 @@ def financial_position():
 
         from services.tb_workspace_metrics import trial_balance_metrics_for_fy
         tb_bank_balances = {}
+        tb_suspense_liability = 0.0
+        tb_suspense_name = SUSPENSE_NAME
         if selected_fy is not None:
-            tb_bank_balances = trial_balance_metrics_for_fy(
+            tb_metrics = trial_balance_metrics_for_fy(
                 current_user.id, company_settings, selected_fy,
-            ).get('bank_balances_by_link', {})
+            )
+            tb_bank_balances = tb_metrics.get('bank_balances_by_link', {})
+            tb_suspense_liability = tb_metrics.get('suspense_liability', 0.0)
+            tb_suspense_name = tb_metrics.get('suspense_name', SUSPENSE_NAME)
 
         # Get accounts with their transactions for the period
         accounts = Account.query.filter_by(user_id=current_user.id).all()
@@ -714,6 +719,11 @@ def financial_position():
             # Equity accounts are deliberately NOT listed: this template states
             # assets, liabilities and net assets, and has no equity section.
             # Adding one is a new feature, not part of the #15 correction.
+
+        if tb_suspense_liability:
+            liability_accounts.append(
+                {'name': tb_suspense_name, 'balance': tb_suspense_liability})
+            total_liabilities += tb_suspense_liability
 
         return render_template('reports/financial_position.html',
                              start_date=display_start,
