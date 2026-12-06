@@ -135,6 +135,11 @@ def _account_totals(account_ids, end_date, start_date=None):
         for account_id, total, count in query.group_by(Transaction.account_id).all()
     }
 from .tb_share_tokens import create_share_token, verify_share_token, DEFAULT_MAX_AGE_SECONDS
+from services.company_settings_access import (
+    configuration_redirect,
+    get_company_settings,
+    require_company_settings,
+)
 
 def get_last_day_of_month(year: int, month: int) -> int:
     """
@@ -154,10 +159,13 @@ def cashbook():
     Display bank statement cashbook report with financial year and custom period filtering
     """
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         # Get the earliest and latest transaction dates
         date_range = db.session.query(
@@ -269,10 +277,13 @@ def cashbook():
 def general_ledger():
     """Display general ledger report"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from services.workspace_fy import default_fy_start_year
         from services.tb_workspace_metrics import trial_balance_metrics_for_fy
@@ -348,7 +359,7 @@ def _requested_period(user_id: int | None = None, args=None) -> dict:
             raise BadPeriodError('financial_year must be a four-digit year.')
         if not 1900 <= year <= 2999:
             raise BadPeriodError('financial_year must be a four-digit year.')
-        settings = CompanySettings.query.filter_by(user_id=user_id).first() \
+        settings = get_company_settings(user_id, materialize=False) \
             if user_id is not None else None
         if settings is None:
             # No settings to read the year-end from: keep the old keyword so the
@@ -383,7 +394,7 @@ def _period_options(user_id: int, selected_end: datetime, *, back: int = 5) -> l
     Labels come from ``get_financial_year`` itself so they can never describe a
     range the report would not actually return.
     """
-    settings = CompanySettings.query.filter_by(user_id=user_id).first()
+    settings = get_company_settings(user_id, materialize=False)
     if settings is None:
         return []
     fy_end = int(settings.financial_year_end or 12)
@@ -408,6 +419,7 @@ def _period_options(user_id: int, selected_end: datetime, *, back: int = 5) -> l
 def trial_balance():
     """Display trial balance report"""
     try:
+        require_company_settings(current_user.id)
         ctx = load_trial_balance(current_user.id, **_requested_period(current_user.id))
         # QA register #9: the template used to re-derive each row by summing
         # `account.transactions` — the whole ORM relationship, with no period bound
@@ -438,9 +450,12 @@ def trial_balance():
     except BadPeriodError as exc:
         flash(str(exc))
         return redirect(url_for('reports.trial_balance'))
-    except ValueError:
-        flash('Please configure company settings first.')
-        return redirect(url_for('main.company_settings'))
+    except ValueError as exc:
+        bounced = configuration_redirect(exc)
+        if bounced:
+            return bounced
+        flash(str(exc))
+        return redirect(url_for('reports.trial_balance'))
     except Exception as e:
         logger.error(f"Error generating trial balance: {str(e)}, Stack trace: {str(e.__traceback__)}")
         flash('The trial balance could not be prepared just now. Please try again.', 'error')
@@ -471,10 +486,13 @@ def trial_balance_request_approval():
 def trial_balance_export():
     """Download trial balance as BooksXperts-compatible Excel."""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         ctx = load_trial_balance(current_user.id, **_requested_period(current_user.id))
         if not ctx.rows:
@@ -495,6 +513,12 @@ def trial_balance_export():
     except BadPeriodError as exc:
         flash(str(exc))
         return redirect(url_for('reports.trial_balance'))
+    except ValueError as exc:
+        bounced = configuration_redirect(exc)
+        if bounced:
+            return bounced
+        flash(str(exc))
+        return redirect(url_for('reports.trial_balance'))
     except Exception as e:
         logger.error(f"Error exporting trial balance: {str(e)}, Stack trace: {str(e.__traceback__)}")
         flash('Could not export trial balance. Please try again.')
@@ -507,9 +531,7 @@ def _trial_balance_payload_for_user(user_id: int, *, for_transmission: bool = Tr
     figures to another product) an administrator's approval of these exact
     figures is required — ``ApprovalRequired`` is a ValueError, so callers'
     existing 400 handling applies."""
-    company_settings = CompanySettings.query.filter_by(user_id=user_id).first()
-    if not company_settings:
-        raise ValueError('Company settings are not configured.')
+    company_settings = require_company_settings(user_id)
     ctx = load_trial_balance(user_id, **period)
     if not ctx.rows:
         raise ValueError('No trial balance amounts for this period.')
@@ -605,10 +627,13 @@ def trial_balance_shared(token):
 def financial_position():
     """Display statement of financial position"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         # Get the earliest and latest transaction dates
         date_range = db.session.query(
@@ -737,10 +762,13 @@ def financial_position():
 def income_statement():
     """Display income statement"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         # Get the earliest and latest transaction dates
         date_range = db.session.query(

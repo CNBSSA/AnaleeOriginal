@@ -287,7 +287,14 @@ def ensure_workspace(client_ref, client_name, entity_name=None,
         # Idempotent re-ensure: reactivate + keep the client name in step.
         user.subscription_status = "active"
         settings = CompanySettings.query.filter_by(user_id=user.id).first()
-        if settings is not None and client_name and settings.company_name != client_name:
+        if settings is None:
+            settings = CompanySettings(
+                user_id=user.id,
+                company_name=(client_name or "").strip() or "Client Workspace",
+                financial_year_end=2,
+            )
+            db.session.add(settings)
+        elif client_name and settings.company_name != client_name:
             settings.company_name = client_name
         _upsert_client_number(user.id, client_number)
         db.session.commit()
