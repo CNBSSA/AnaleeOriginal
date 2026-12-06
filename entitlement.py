@@ -118,6 +118,7 @@ SETUP_FUNNEL_WRITE_ENDPOINTS = frozenset({
     "main.company_settings",
     "bank_statements.upload",
     "ocr.upload_statement",
+    "ocr.confirm_receipt",
 })
 
 
@@ -151,7 +152,11 @@ def setup_funnel_write_allowed(method, endpoint, user) -> bool:
     uid = user.id
     if ep == "main.company_settings":
         return not company_setup_complete(uid)
-    if ep in ("bank_statements.upload", "ocr.upload_statement"):
+    if ep in (
+        "bank_statements.upload",
+        "ocr.upload_statement",
+        "ocr.confirm_receipt",
+    ):
         if not company_setup_complete(uid):
             return True
         from models import UploadedFile
