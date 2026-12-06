@@ -405,6 +405,11 @@ def create_app(env=None):
                 if entitlement.read_only_allowed(request.method, endpoint):
                     g.analee_read_only = True
                     return
+                # WO #11022: initial company + bank + first upload must
+                # complete even for login_only users when the gate is on.
+                if entitlement.setup_funnel_write_allowed(
+                        request.method, endpoint, current_user):
+                    return
                 return redirect(url_for("main.entitlement_required"))
 
         # Import and register blueprints within app context
