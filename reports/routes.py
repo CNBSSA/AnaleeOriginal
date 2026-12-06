@@ -697,9 +697,10 @@ def financial_position():
         movements = _account_totals([a.id for a in accounts], to_date)
 
         for account in accounts:
-            if account.link == SUSPENSE_LINK:
-                # TB amounts for suspense are shown once on the correct side
-                # below — single-legged GL rows would duplicate the TB story.
+            if account.link == SUSPENSE_LINK and selected_fy is not None:
+                # FY view: TB suspense row below replaces GL (no duplicate).
+                # Custom period: keep the real ca.900.000 GL row; TB open
+                # (uncategorised) suspense is not computed for custom ranges.
                 continue
 
             balance, entries = movements.get(account.id, (0, 0))

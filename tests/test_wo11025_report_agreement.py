@@ -283,6 +283,58 @@ def test_wo11025_debit_suspense_on_asset_side_aligns_net_assets(canary_app):
     assert net_assets_html.group(1) == f'{metrics["net"]:.2f}'
 
 
+def test_wo11025_custom_period_shows_real_suspense_account_from_gl(canary_app):
+    """Custom period must not drop ca.900.000 when selected_fy is None (Gate 2 #596)."""
+    from models import db, User, CompanySettings, Account, Transaction, UploadedFile
+
+    with canary_app.app_context():
+        user = User(
+            username='custsp', email='custsp@example.com', subscription_status='active',
+        )
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        cs = CompanySettings(user_id=user.id, company_name='Cust SP', financial_year_end=2)
+        db.session.add(cs)
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque 1', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        suspense = Account(
+            link='ca.900.000', name='Suspense Account', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        db.session.add_all([bank, suspense])
+        db.session.flush()
+        f = UploadedFile(filename='s.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(f)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 8, 1), description='Held in suspense', amount=15000.0,
+            user_id=user.id, account_id=suspense.id, file_id=f.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'custsp@example.com', 'password': PASSWORD})
+    url = (
+        '/financial-position?period_type=custom'
+        '&from_date=2025-03-01&to_date=2025-12-31'
+    )
+    resp = client.get(url)
+    assert resp.status_code == 200
+    fp = resp.get_data(as_text=True)
+    assert _money_fp(fp, 'Suspense Account') == 15000.0
+    net_html = re.search(r'Net Assets</th>\s*<th[^>]*>(-?[\d.]+)</th>', fp)
+    assert net_html and float(net_html.group(1)) == 15000.0
+
+
+def _money_fp(text, label):
+    pattern = (
+        r'<t[dh][^>]*>\s*' + re.escape(label) +
+        r'\s*</t[dh]>\s*<t[dh][^>]*>\s*(-?[\d,]+\.\d{2})\s*</t[dh]>'
+    )
+    match = re.search(pattern, text)
+    return float(match.group(1).replace(',', '')) if match else None
+
+
 def test_wo11025_real_suspense_account_not_duplicated_on_financial_position(canary_app):
     """A line filed to ca.900.000 appears once (liability), not on assets and liabilities."""
     from models import db, User, CompanySettings, Account, Transaction, UploadedFile

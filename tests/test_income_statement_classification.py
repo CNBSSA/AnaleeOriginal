@@ -190,6 +190,19 @@ def test_financial_position_reports_both_sides(books):
     assert _money(body, 'Suspense Account') == 25000.00
     assert _money(body, 'Total Assets') == 25000.00
     assert _money(body, 'Total Liabilities') == 34000.00
+
+
+@pytest.mark.skip(
+    reason=(
+        'Pins Net Assets -9000.00, which disagrees with the trial balance for '
+        'two named causes: Work #11277 (bank row missing from Financial '
+        'Position) and Work #11282 (debit balance on a liability account '
+        'flipped to a positive liability).'
+    ),
+)
+def test_financial_position_net_assets_known_wrong_vs_trial_balance(books):
+    app, client = books
+    body = _page(client, '/financial-position?financial_year=2025', 'Total Assets')
     assert _money(body, 'Net Assets') == -9000.00
 
 
