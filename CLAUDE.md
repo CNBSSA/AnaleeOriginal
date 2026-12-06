@@ -882,8 +882,8 @@ schema change, no route, menu, template or button change.
 **To do when Work #11287 lands:** the semantic route should also sit behind
 that order's per-user switch, so it never spends without the user asking.
 
-Tests: `tests/test_wo11289_similarity_tiers.py` (19; 14 fail on the previous
-code, the other 5 are "must not match" and never-cached guards; each safeguard
+Tests: `tests/test_wo11289_similarity_tiers.py` (19; 15 fail on the previous
+code, the other 4 are "must not match" guards; each safeguard
 is proven by a mutation that makes its test fail).
 
 **THE ENGINE IS RE-FROZEN.**
