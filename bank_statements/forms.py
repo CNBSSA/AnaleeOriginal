@@ -6,7 +6,8 @@ from flask_wtf.file import FileField, FileRequired, FileAllowed
 from wtforms import SelectField, SubmitField
 from wtforms.validators import DataRequired
 from flask_login import current_user
-from models import Account
+
+from .user_bank_accounts import bank_account_select_choices, query_user_bank_accounts
 
 class BankStatementUploadForm(FlaskForm):
     """Form for bank statement upload with proper validation"""
@@ -35,18 +36,5 @@ class BankStatementUploadForm(FlaskForm):
         """Initialize form and populate account choices"""
         super(BankStatementUploadForm, self).__init__(*args, **kwargs)
         if current_user and current_user.is_authenticated:
-            try:
-                # Get bank accounts (starting with ca.810)
-                bank_accounts = Account.query.filter(
-                    Account.user_id == current_user.id,
-                    Account.link.like('ca.810%')
-                ).all()
-
-                self.account.choices = [
-                    (str(acc.id), f"{acc.link} - {acc.name}")
-                    for acc in bank_accounts
-                ]
-            except Exception as e:
-                self.account.choices = []
-                # Log the error but don't raise it to allow form rendering
-                print(f"Error loading bank accounts: {str(e)}")
+            accounts = query_user_bank_accounts(current_user.id)
+            self.account.choices = bank_account_select_choices(accounts)

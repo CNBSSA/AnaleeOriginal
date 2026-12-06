@@ -616,7 +616,8 @@ def _save_accountant_explanation(transaction, text):
         if (transaction.explanation_source or '') in CLIENT_SOURCES:
             return False, 'client_locked'
         transaction.explanation = ''
-        transaction.explanation_source = None
+        # Column is NOT NULL (models.Transaction default ''); None → 500 on commit.
+        transaction.explanation_source = ''
         return True, 'cleared'
     return save_explanation(transaction, text, SOURCE_ACCOUNTANT)
 
