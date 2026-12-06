@@ -55,7 +55,11 @@ from services.entity_chart_schema import (
     ensure_entity_chart_schema,
     prepare_subscriber_chart_access,
 )
-from services.company_settings_access import configuration_redirect, require_company_settings
+from services.company_settings_access import (
+    configuration_error_message,
+    configuration_redirect,
+    require_company_settings,
+)
 from ai_insights import FinancialInsightsGenerator
 from maintenance_monitor import MaintenanceMonitor
 from alert_system import AlertSystem
@@ -1715,9 +1719,8 @@ def generate_insights_api():
         try:
             company_settings = require_company_settings(current_user.id)
         except ValueError as exc:
-            bounced = configuration_redirect(exc)
-            if bounced:
-                return bounced
+            if configuration_error_message(exc):
+                return jsonify({'error': 'Please configure company settings first.'}), 400
             raise
 
         from models import transaction_in_financial_period

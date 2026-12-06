@@ -64,20 +64,51 @@ def test_configured_books_without_settings_row_do_not_bounce(canary_app, path):
         assert CompanySettings.query.filter_by(user_id=uid).first() is not None
 
 
-def test_unconfigured_user_without_books_still_redirects_to_company_settings(canary_app):
-    from models import User, db
+_REPORT_PATHS_NO_BOOKS = [
+    '/trial-balance',
+    '/trial-balance/export',
+    '/cashbook',
+    '/financial-insights',
+]
+
+
+def _login_empty_user(canary_app, email='empty@test.com', username='empty'):
+    from models import CompanySettings, User, db
 
     with canary_app.app_context():
-        user = User(username='empty', email='empty@test.com', subscription_status='active')
+        user = User(username=username, email=email, subscription_status='active')
         user.set_password(PASSWORD)
         db.session.add(user)
         db.session.commit()
+        uid = user.id
+        assert CompanySettings.query.filter_by(user_id=uid).first() is None
 
     client = canary_app.test_client()
-    client.post('/auth/login', data={'email': 'empty@test.com', 'password': PASSWORD})
-    resp = client.get('/trial-balance', follow_redirects=False)
-    assert resp.status_code in (301, 302)
+    client.post('/auth/login', data={'email': email, 'password': PASSWORD})
+    return client, uid
+
+
+@pytest.mark.parametrize('path', _REPORT_PATHS_NO_BOOKS)
+def test_unconfigured_user_without_books_redirects_without_materializing_settings(
+    canary_app, path,
+):
+    client, uid = _login_empty_user(canary_app)
+    resp = client.get(path, follow_redirects=False)
+    assert resp.status_code in (301, 302), f'{path} returned {resp.status_code}'
     assert 'company-settings' in (resp.headers.get('Location') or '')
+    with canary_app.app_context():
+        from models import CompanySettings
+        assert CompanySettings.query.filter_by(user_id=uid).first() is None
+
+
+def test_api_generate_insights_unconfigured_returns_json_400(canary_app):
+    client, _uid = _login_empty_user(
+        canary_app, email='api-empty@test.com', username='apiempty',
+    )
+    resp = client.post('/api/generate-insights', follow_redirects=False)
+    assert resp.status_code == 400
+    assert resp.is_json
+    assert resp.get_json() == {'error': 'Please configure company settings first.'}
 
 
 def test_trial_balance_export_balances_for_configured_company(canary_app):
