@@ -49,8 +49,10 @@
                                 <label for="financial_year_end" class="form-label">Financial Year End</label>
                                 <select class="form-select" id="financial_year_end" name="financial_year_end" required>
                                     {% for month_num, month_name in months %}
-                                        <option value="{{ month_num }}" 
-                                                {% if settings and settings.financial_year_end == month_num %}selected{% endif %}>
+                                        <option value="{{ month_num }}"
+                                                {% if request.method == 'POST' and request.form.get('financial_year_end', type=int) == month_num %}selected
+                                                {% elif settings and settings.financial_year_end == month_num %}selected
+                                                {% elif not settings and month_num == 2 %}selected{% endif %}>
                                             {{ month_name }}
                                         </option>
                                     {% endfor %}
@@ -74,7 +76,8 @@
                                     <option value="">Select entity type…</option>
                                     {% for ent_id, ent_name in form.entity_id.choices %}
                                         <option value="{{ ent_id }}"
-                                            {% if settings and settings.entity_id == ent_id %}selected{% endif %}>
+                                            {% if request.method == 'POST' and request.form.get('entity_id', type=int) == ent_id %}selected
+                                            {% elif settings and settings.entity_id == ent_id %}selected{% endif %}>
                                             {{ ent_name }}
                                         </option>
                                     {% endfor %}

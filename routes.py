@@ -55,6 +55,11 @@ from services.entity_chart_schema import (
     ensure_entity_chart_schema,
     prepare_subscriber_chart_access,
 )
+from services.company_settings_access import (
+    configuration_error_message,
+    configuration_redirect,
+    require_company_settings,
+)
 from ai_insights import FinancialInsightsGenerator
 from maintenance_monitor import MaintenanceMonitor
 from alert_system import AlertSystem
@@ -359,6 +364,12 @@ def _display_optional_company_value(value):
 def company_settings():
     """Handle company settings with CSRF protection"""
     try:
+        if not prepare_subscriber_chart_access():
+            flash(
+                'Chart of accounts is temporarily unavailable. '
+                'If this persists, contact support.',
+                'warning',
+            )
         ensure_company_settings_schema()
         ensure_entity_chart_schema()
         seed_entities()
@@ -407,9 +418,8 @@ def company_settings():
                     )
                 else:
                     flash('Company settings updated.', 'success')
-                flash('Next: add a bank statement under Bank Statements or '
-                      'Import PDF Statement.', 'info')
-                return redirect(url_for('main.company_settings'))
+                flash('Next: upload a bank statement (CSV or Excel).', 'info')
+                return redirect(url_for('bank_statements.upload'))
 
             except EntityChangeBlocked as exc:
                 flash(str(exc), 'error')
@@ -611,7 +621,8 @@ def _save_accountant_explanation(transaction, text):
         if (transaction.explanation_source or '') in CLIENT_SOURCES:
             return False, 'client_locked'
         transaction.explanation = ''
-        transaction.explanation_source = None
+        # Column is NOT NULL (models.Transaction default ''); None → 500 on commit.
+        transaction.explanation_source = ''
         return True, 'cleared'
     return save_explanation(transaction, text, SOURCE_ACCOUNTANT)
 
@@ -1130,10 +1141,13 @@ def predict_account_route():
 def financial_insights():
     """Financial insights view showing detailed analysis"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
@@ -1181,10 +1195,13 @@ def generate_insights():
     """Generate AI-powered financial insights"""
     try:
         # Get transactions for the current financial year
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
@@ -1705,10 +1722,13 @@ def process_transaction_rows(df, uploaded_file, user):
 def generate_insights_api():
     try:
         # Get transactions for the current financial year
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            return jsonify({'error': 'Please configure company settings first.'}), 400
-            
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            if configuration_error_message(exc):
+                return jsonify({'error': 'Please configure company settings first.'}), 400
+            raise
+
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
 
