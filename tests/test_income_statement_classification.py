@@ -184,8 +184,13 @@ def test_financial_position_reports_both_sides(books):
         'assets were always empty — "Assets" is the category, not "Current Asset"'
     assert _money(body, 'Trade Payables') == 9000.00, \
         'liabilities were always empty'
+    # Work #11025: R25,000 receipt still filed to the bank (uncategorised). TB
+    # double-entry shows a matching credit suspense liability; Financial Position
+    # must agree with the trial balance, not hide that open item.
+    assert _money(body, 'Suspense Account') == 25000.00
     assert _money(body, 'Total Assets') == 25000.00
-    assert _money(body, 'Total Liabilities') == 9000.00
+    assert _money(body, 'Total Liabilities') == 34000.00
+    assert _money(body, 'Net Assets') == -9000.00
 
 
 def test_financial_position_excludes_income_statement_accounts(books):
