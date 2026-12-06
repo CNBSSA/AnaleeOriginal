@@ -45,6 +45,7 @@ def trial_balance_metrics_for_fy(
             'net': 0.0,
             'bank_balances_by_link': {},
             'suspense_liability': 0.0,
+            'suspense_asset': 0.0,
             'ctx': None,
         }
 
@@ -67,8 +68,10 @@ def trial_balance_metrics_for_fy(
             bank_balances[link] = float(amount)
 
     suspense_amount = amounts_by_link.get(SUSPENSE_LINK, Decimal('0'))
-    # Credit suspense: bank side posted, P&L not yet — nets out of net assets.
+    # TB suspense mirrors open bank lines: credit suspense (negative amount) is a
+    # liability; debit suspense (positive) is an asset. Each side nets in net assets.
     suspense_liability = float(-suspense_amount) if suspense_amount < 0 else 0.0
+    suspense_asset = float(suspense_amount) if suspense_amount > 0 else 0.0
 
     return {
         'total_income': float(total_income),
@@ -76,6 +79,7 @@ def trial_balance_metrics_for_fy(
         'net': float(total_income - total_expenses),
         'bank_balances_by_link': bank_balances,
         'suspense_liability': suspense_liability,
+        'suspense_asset': suspense_asset,
         'suspense_name': SUSPENSE_NAME,
         'ctx': ctx,
     }

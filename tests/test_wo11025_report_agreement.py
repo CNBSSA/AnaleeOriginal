@@ -16,7 +16,8 @@ PASSWORD = 'Sup3rSecret!'
 def _chairman_fixture(canary_app):
     """TEST-company style data: multiple FY2025 lines, mixed categorisation."""
     from models import db, User, CompanySettings, Account, Transaction, UploadedFile
-    from reports.trial_balance_service import load_trial_balance, BANK_LINK_PREFIXES
+    from reports.trial_balance_service import (
+        load_trial_balance, BANK_LINK_PREFIXES, SUSPENSE_LINK)
     from services.tb_workspace_metrics import trial_balance_metrics_for_fy
     from reports.routes import (
         _financial_year_bounds,
@@ -115,10 +116,12 @@ def _chairman_fixture(canary_app):
             elif cat == EXPENSE_CATEGORY:
                 raw_expense += -bal
 
-        fp_assets = 0.0
+        fp_assets = metrics.get('suspense_asset', 0.0)
         fp_liabs = metrics.get('suspense_liability', 0.0)
         tb_banks_fp = metrics['bank_balances_by_link']
         for account in accounts:
+            if account.link == SUSPENSE_LINK:
+                continue
             balance, entries = movements_cum.get(account.id, (0, 0))
             if not entries:
                 continue
@@ -216,3 +219,114 @@ def test_wo11025_reports_tell_one_story(canary_app):
     assert f"{data['net_assets']:.2f}" == net_expected
     assert data['raw_income'] == data['is_income']
     assert data['raw_expense'] == data['is_expense']
+
+
+def _fp_label_count(html: str, label: str) -> int:
+    return len(re.findall(re.escape(label) + r'\s*</td>', html))
+
+
+def test_wo11025_debit_suspense_on_asset_side_aligns_net_assets(canary_app):
+    """Payment still on the bank (debit suspense) must not leave FP and TB apart."""
+    from models import db, User, CompanySettings, Account, Transaction, UploadedFile
+    from services.tb_workspace_metrics import trial_balance_metrics_for_fy
+    from reports.routes import _financial_year_bounds
+
+    with canary_app.app_context():
+        user = User(
+            username='debitsp', email='debitsp@example.com',
+            subscription_status='active',
+        )
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        cs = CompanySettings(user_id=user.id, company_name='Debit SP', financial_year_end=2)
+        db.session.add(cs)
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque 1', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        sales = Account(
+            link='i.100.000', name='Sales', category='Income',
+            sub_category='Income', user_id=user.id, is_active=True)
+        db.session.add_all([bank, sales])
+        db.session.flush()
+        f = UploadedFile(filename='s.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(f)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 6, 1), description='Sale', amount=30000.0,
+            user_id=user.id, account_id=sales.id, file_id=f.id))
+        db.session.add(Transaction(
+            date=datetime(2025, 7, 1), description='Still on bank', amount=-6500.0,
+            user_id=user.id, account_id=bank.id, file_id=f.id))
+        db.session.commit()
+        uid = user.id
+        fy = 2025
+        bounds = _financial_year_bounds(cs, fy)
+        metrics = trial_balance_metrics_for_fy(uid, cs, fy)
+        assert metrics['suspense_asset'] == 6500.0
+        assert metrics['suspense_liability'] == 0.0
+
+        bank_tb = metrics['bank_balances_by_link']['ca.810.001']
+        fp_assets = bank_tb + metrics['suspense_asset']
+        net_assets = fp_assets - metrics['suspense_liability']
+        assert abs(net_assets - metrics['net']) < 0.01
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'debitsp@example.com', 'password': PASSWORD})
+    fp = client.get('/financial-position?financial_year=2025').get_data(as_text=True)
+    assert _fp_label_count(fp, 'Suspense Account') == 1
+    assert re.search(
+        r'Suspense Account</td>\s*<td class="text-end">6500\.00</td>', fp)
+    net_assets_html = re.search(
+        r'Net Assets</th>\s*<th[^>]*>(-?[\d.]+)</th>', fp)
+    assert net_assets_html
+    assert net_assets_html.group(1) == f'{metrics["net"]:.2f}'
+
+
+def test_wo11025_real_suspense_account_not_duplicated_on_financial_position(canary_app):
+    """A line filed to ca.900.000 appears once (liability), not on assets and liabilities."""
+    from models import db, User, CompanySettings, Account, Transaction, UploadedFile
+    from services.tb_workspace_metrics import trial_balance_metrics_for_fy
+
+    with canary_app.app_context():
+        user = User(
+            username='dupsp', email='dupsp@example.com', subscription_status='active',
+        )
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        cs = CompanySettings(user_id=user.id, company_name='Dup SP', financial_year_end=2)
+        db.session.add(cs)
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque 1', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        suspense = Account(
+            link='ca.900.000', name='Suspense Account', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        db.session.add_all([bank, suspense])
+        db.session.flush()
+        f = UploadedFile(filename='s.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(f)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 8, 1), description='Held in suspense', amount=15000.0,
+            user_id=user.id, account_id=suspense.id, file_id=f.id))
+        db.session.commit()
+        metrics = trial_balance_metrics_for_fy(user.id, cs, 2025)
+        assert metrics['suspense_liability'] == 15000.0
+        assert metrics['suspense_asset'] == 0.0
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'dupsp@example.com', 'password': PASSWORD})
+    resp = client.get('/financial-position?financial_year=2025')
+    assert resp.status_code == 200
+    fp = resp.get_data(as_text=True)
+    assert 'Total Assets' in fp
+    assets_section = fp.split('<th colspan="2">Liabilities</th>', 1)[0]
+    liabilities_section = fp.split('<th colspan="2">Liabilities</th>', 1)[1]
+    assert 'Suspense Account' not in assets_section, (
+        'real suspense must not duplicate on the asset side from GL + TB')
+    assert _fp_label_count(liabilities_section, 'Suspense Account') == 1
+    assert re.search(
+        r'Suspense Account</td>\s*<td class="text-end">15000\.00</td>',
+        liabilities_section)
