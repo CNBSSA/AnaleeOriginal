@@ -803,6 +803,33 @@ Tests: `tests/test_wo33_direction_guard.py` (12; 3 fail without the guard).
 
 **THE ENGINE IS RE-FROZEN.**
 
+### Scoped re-open + re-freeze record (Keith for the Chairman, 2026-12-06) — AN EMPTY EXPLANATION (Work #11038)
+
+Keith Modise, General Manager, carrying the Chairman's authority (work-orders
+#595, comment 7457406673): *"Re-open the Analyze Data work loop's explanation
+save for Work #11038 only (empty explanation stored as '' not NULL), then
+re-freeze."*
+
+**The defect.** Clearing a line's explanation in the Analyze Data work loop set
+`explanation_source = None`. The column is `nullable=False, default=''`
+(`models.py:224`), so the commit raised `NOT NULL constraint failed` and the
+save answered 500.
+
+**What changed (the scope):** one line in `routes.py`
+`_save_accountant_explanation`: an empty explanation now stores
+`explanation_source = ''`. That function is the save path of the work loop
+(`save_transaction`, `update_explanation`), which is why the change needed a
+named re-open even though the machine lock does not cover it.
+
+**Untouched:** every engine service (`analyze_processing`, `bulk_suggestions`,
+`history_matching`, `auto_process`, `accountant_fanout`, `predictive_features`,
+`ai_utils`), the chart and TB core. `protected_assets.py --check` is clean, and
+no re-lock was needed. Tests: `tests/test_wo11038_empty_explanation_save.py`
+(2; both fail with `assert 500 == 200` on the previous code). Merged as
+AnaleeOriginal#163 (`26648be7`) on Ezra's Gate 2 (7457286117).
+
+**THE ENGINE IS RE-FROZEN.**
+
 ---
 
 ## PROTECTED ASSETS — FROZEN (do not touch without Festus's explicit approval)

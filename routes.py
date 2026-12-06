@@ -364,6 +364,12 @@ def _display_optional_company_value(value):
 def company_settings():
     """Handle company settings with CSRF protection"""
     try:
+        if not prepare_subscriber_chart_access():
+            flash(
+                'Chart of accounts is temporarily unavailable. '
+                'If this persists, contact support.',
+                'warning',
+            )
         ensure_company_settings_schema()
         ensure_entity_chart_schema()
         seed_entities()
@@ -412,9 +418,8 @@ def company_settings():
                     )
                 else:
                     flash('Company settings updated.', 'success')
-                flash('Next: add a bank statement under Bank Statements or '
-                      'Import PDF Statement.', 'info')
-                return redirect(url_for('main.company_settings'))
+                flash('Next: upload a bank statement (CSV or Excel).', 'info')
+                return redirect(url_for('bank_statements.upload'))
 
             except EntityChangeBlocked as exc:
                 flash(str(exc), 'error')
@@ -616,7 +621,8 @@ def _save_accountant_explanation(transaction, text):
         if (transaction.explanation_source or '') in CLIENT_SOURCES:
             return False, 'client_locked'
         transaction.explanation = ''
-        transaction.explanation_source = None
+        # Column is NOT NULL (models.Transaction default ''); None → 500 on commit.
+        transaction.explanation_source = ''
         return True, 'cleared'
     return save_explanation(transaction, text, SOURCE_ACCOUNTANT)
 
