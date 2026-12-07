@@ -4,8 +4,13 @@ from __future__ import annotations
 import threading
 import time
 
+from sqlalchemy import text
+
 from models import User, db
-from services.auto_process import schedule_file_autoprocess
+from services.auto_process import (
+    schedule_file_autoprocess,
+    user_autoprocess_on_import_enabled,
+)
 
 
 def _user(app, *, autoprocess_on_import=False, email='wo11287@test.com'):
@@ -114,6 +119,35 @@ def test_setting_persists_via_company_settings(canary_app, monkeypatch):
 
     with app.app_context():
         assert User.query.filter_by(email=email).first().autoprocess_on_import is False
+
+
+def test_null_autoprocess_column_reads_as_off_for_legacy_user(app, monkeypatch):
+    """Post-migration rows keep NULL (no backfill) — must behave as OFF, not on."""
+    monkeypatch.setenv('ANALEE_AUTOPROCESS_ON_IMPORT', '1')
+    with app.app_context():
+        user = User(
+            username='legacynull',
+            email='wo11287-null@test.com',
+            subscription_status='active',
+        )
+        user.set_password('password')
+        db.session.add(user)
+        db.session.flush()
+        uid = user.id
+        db.session.execute(
+            text('UPDATE "user" SET autoprocess_on_import = NULL WHERE id = :id'),
+            {'id': uid},
+        )
+        db.session.commit()
+        db.session.expire_all()
+        stored = db.session.execute(
+            text('SELECT autoprocess_on_import FROM "user" WHERE id = :id'),
+            {'id': uid},
+        ).scalar()
+        assert stored is None, 'fixture must be a real NULL column value'
+
+        assert user_autoprocess_on_import_enabled(uid) is False
+        assert schedule_file_autoprocess(app, file_id=50, user_id=uid) is False
 
 
 def test_new_user_column_defaults_off(app):
