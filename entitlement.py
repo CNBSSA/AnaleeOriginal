@@ -139,8 +139,9 @@ def company_setup_complete(user_id: int) -> bool:
 def setup_funnel_write_allowed(method, endpoint, user) -> bool:
     """May a non-entitled user POST to finish (or start) company setup?
 
-    Allows company settings until entity+bank accounts exist, and allows the
-    first bank-statement upload (CSV/Excel or OCR) before any file is stored.
+    Allows company settings until entity+bank accounts exist. Statement funnel
+    writes (CSV/OCR upload + OCR confirm) are allowed only while no file is
+    stored yet — the cap applies even when company setup is incomplete.
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return False
@@ -157,8 +158,6 @@ def setup_funnel_write_allowed(method, endpoint, user) -> bool:
         "ocr.upload_statement",
         "ocr.confirm_receipt",
     ):
-        if not company_setup_complete(uid):
-            return True
         from models import UploadedFile
 
         return UploadedFile.query.filter_by(user_id=uid).count() == 0
