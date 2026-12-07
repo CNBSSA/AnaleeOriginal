@@ -402,6 +402,7 @@ def company_settings():
                 settings.vat_number = (form.vat_number.data or '').strip()
                 settings.address = (form.address.data or '').strip()
                 settings.financial_year_end = int(form.financial_year_end.data)
+                current_user.autoprocess_on_import = bool(form.autoprocess_on_import.data)
                 db.session.flush()
 
                 added, chart_rebuilt = apply_entity_change(current_user.id, new_entity_id)
@@ -451,6 +452,11 @@ def company_settings():
                 form.financial_year_end.data = str(settings.financial_year_end)
             if settings.entity_id:
                 form.entity_id.data = settings.entity_id
+
+        fresh_user = User.query.get(current_user.id)
+        form.autoprocess_on_import.data = bool(
+            fresh_user and fresh_user.autoprocess_on_import
+        )
 
         months = [
             (1, 'January'), (2, 'February'), (3, 'March'),
