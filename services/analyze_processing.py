@@ -264,7 +264,8 @@ def process_transaction_batch(
     """
     from services.bulk_suggestions import BULK_SUGGESTION_BATCH, suggest_for_rows
     from services.client_explanation import SOURCE_AI, save_explanation
-    from services.history_matching import build_history_index, match_rows
+    from services.history_matching import (
+        build_history_index, match_rows, semantic_match_rows)
 
     batch_size = max(1, min(batch_size, BULK_SUGGESTION_BATCH))
     offset = max(0, offset)
@@ -302,6 +303,14 @@ def process_transaction_batch(
     # rows with no precedent are sent to the model.
     history_index = build_history_index(user_id, exclude_file_id=file_id)
     suggestions = match_rows(row_payloads, history_index, accounts)
+
+    # Work #11289: a payee the exact and direct (>= 75%) routes did not
+    # recognise is tried by meaning (>= 85%) before the full suggestion call.
+    # Off unless ANALEE_SEMANTIC_HISTORY is on; returns nothing when it is not.
+    unknown_rows = [row for row in row_payloads if row['index'] not in suggestions]
+    if unknown_rows:
+        suggestions.update(
+            semantic_match_rows(unknown_rows, history_index, accounts))
     from_history = set(suggestions)
 
     unknown_rows = [row for row in row_payloads if row['index'] not in suggestions]
@@ -348,6 +357,15 @@ def process_transaction_batch(
                 # row was filled: their own past treatment, or the model.
                 'source': ('history' if index in from_history
                            else ('ai' if suggestion else None)),
+                # Work #11289: which history route decided it — 'exact',
+                # 'direct' (>= 75% text) or 'semantic' (>= 85% meaning) — how
+                # alike, and the payee on file it was matched to.
+                'match': (getattr(suggestion, 'match_type', None)
+                          if index in from_history else None),
+                'similarity': (getattr(suggestion, 'similarity', None)
+                               if index in from_history else None),
+                'matched_payee': (getattr(suggestion, 'matched_key', None)
+                                  if index in from_history else None),
             },
             'applied_account_id': applied_account_id,
             'applied_account_name': applied_account_name,
