@@ -182,10 +182,10 @@ def test_financial_position_reports_both_sides(books):
 
     assert _money(body, 'Bank Cheque Account 1') == 25000.00, \
         'assets were always empty — "Assets" is the category, not "Current Asset"'
-    assert _money(body, 'Trade Payables') == 9000.00, \
-        'liabilities were always empty'
+    assert _money(body, 'Trade Payables') == -9000.00, (
+        'a TB debit on payables is contra — must not read as a positive liability')
     assert _money(body, 'Total Assets') == 25000.00
-    assert _money(body, 'Total Liabilities') == 9000.00
+    assert _money(body, 'Total Liabilities') == -9000.00
 
 
 def test_financial_position_excludes_income_statement_accounts(books):
