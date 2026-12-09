@@ -6,6 +6,9 @@
         <div class="card">
             <div class="card-body">
                 <h5 class="card-title">Add Account</h5>
+                {% if form_error %}
+                <div class="alert alert-danger" role="alert">{{ form_error }}</div>
+                {% endif %}
                 <form method="POST">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="row">
