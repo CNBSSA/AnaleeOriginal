@@ -77,7 +77,6 @@ def send_message():
             return jsonify({
                 'success': True,
                 'response': CHAT_AI_UNAVAILABLE_USER_MESSAGE,
-                'context_update': {},
             })
 
         logger.info(f"Processing chat message for user {current_user.id}")
@@ -112,7 +111,6 @@ def send_message():
         return jsonify({
             'success': True,
             'response': CHAT_AI_UNAVAILABLE_USER_MESSAGE,
-            'context_update': {},
         })
 
 @chat.route('/history', methods=['GET'])
@@ -177,7 +175,6 @@ def get_financial_context(user_id: int, file_id: Optional[int] = None) -> Dict:
             'total_transactions': 0,
             'lines_shown': 0,
             'statement': None,
-            'error': str(e)
         }
 
 def generate_ai_response(client, message: str, context: Dict) -> str:
