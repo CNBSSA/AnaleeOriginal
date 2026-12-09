@@ -191,17 +191,21 @@ def confirm_receipt():
 
     parsed_rows = []
     unreadable_dates = []
+    blank_amount_included = []
     for index, (raw_date, raw_desc, raw_amount) in enumerate(zip(dates, descriptions, amounts)):
-        if has_include_filter and str(index) not in included_indexes:
+        row_included = (not has_include_filter
+                        or str(index) in included_indexes)
+        if not row_included:
             continue
         description = (raw_desc or '').strip()
         if not description:
             continue
+        if str(raw_amount or '').strip() == '':
+            blank_amount_included.append(index + 1)
+            continue
         try:
             amount = float(str(raw_amount).replace(',', '').replace('$', '').strip())
         except (TypeError, ValueError):
-            continue
-        if str(raw_amount or '').strip() == '':
             continue
         # A date we cannot read is NEVER silently replaced with today's date.
         # It used to be, and that is a bookkeeping defect, not a convenience:
@@ -222,7 +226,13 @@ def confirm_receipt():
         return listed + ('…' if len(rows) > 10 else '')
 
     if not parsed_rows:
-        if unreadable_dates:
+        if blank_amount_included:
+            flash(
+                'Nothing was imported. Enter an amount for each ticked row, or '
+                f'untick row(s): {_rows_phrase(blank_amount_included)}.',
+                'error',
+            )
+        elif unreadable_dates:
             flash(
                 'Nothing was imported. The date could not be read on '
                 f'{len(unreadable_dates)} row(s): {_rows_phrase(unreadable_dates)}. '
