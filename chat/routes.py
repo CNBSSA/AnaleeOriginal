@@ -20,6 +20,11 @@ from config import CLAUDE_MODEL
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+CHAT_AI_UNAVAILABLE_USER_MESSAGE = (
+    'The assistant is unavailable right now, so I could not answer from your books. '
+    'Nothing in your records was changed. Please try again later.'
+)
+
 # Import the blueprint from __init__.py
 from . import chat
 
@@ -57,15 +62,6 @@ def send_message():
                 'error': 'Empty message'
             })
 
-        # Get OpenAI client
-        client = get_openai_client()
-        if not client:
-            logger.error("Failed to initialize OpenAI client")
-            return jsonify({
-                'success': False,
-                'error': 'AI service temporarily unavailable'
-            })
-
         file_id = data.get('file_id')
         if file_id is not None:
             try:
@@ -73,27 +69,48 @@ def send_message():
             except (TypeError, ValueError):
                 file_id = None
 
-        context = get_financial_context(current_user.id, file_id=file_id)
+        try:
+            context = get_financial_context(current_user.id, file_id=file_id)
+        except Exception:
+            logger.exception(
+                'Chat context build failed for user %s', current_user.id)
+            return jsonify({
+                'success': True,
+                'response': CHAT_AI_UNAVAILABLE_USER_MESSAGE,
+            })
+
         logger.info(f"Processing chat message for user {current_user.id}")
 
-        # Generate AI response with context
+        client = get_openai_client()
+        if not client:
+            logger.error(
+                'Chat AI unavailable for user %s: ANTHROPIC client not configured',
+                current_user.id,
+            )
+            return jsonify({
+                'success': True,
+                'response': CHAT_AI_UNAVAILABLE_USER_MESSAGE,
+                'context_update': context,
+            })
+
         try:
             response = generate_ai_response(client, message, context)
-        except Exception as e:
-            logger.error(f"Error generating AI response: {str(e)}")
-            response = "I apologize, but I'm having trouble analyzing your request right now. Please try again in a moment."
+        except Exception:
+            logger.exception(
+                'Chat AI call failed for user %s', current_user.id)
+            response = CHAT_AI_UNAVAILABLE_USER_MESSAGE
 
         return jsonify({
             'success': True,
             'response': response,
-            'context_update': context
+            'context_update': context,
         })
 
-    except Exception as e:
-        logger.error(f"Error processing chat message: {str(e)}")
+    except Exception:
+        logger.exception('Chat send failed for user %s', current_user.id)
         return jsonify({
-            'success': False,
-            'error': str(e)
+            'success': True,
+            'response': CHAT_AI_UNAVAILABLE_USER_MESSAGE,
         })
 
 @chat.route('/history', methods=['GET'])
@@ -158,7 +175,6 @@ def get_financial_context(user_id: int, file_id: Optional[int] = None) -> Dict:
             'total_transactions': 0,
             'lines_shown': 0,
             'statement': None,
-            'error': str(e)
         }
 
 def generate_ai_response(client, message: str, context: Dict) -> str:
@@ -205,9 +221,9 @@ Answer from the figures above — especially the current bank statement when the
 
         return response.content[0].text.strip()
 
-    except Exception as e:
-        logger.error(f"Error generating AI response: {str(e)}")
-        return "I apologize, but I'm having trouble generating a response right now. Please try again in a moment."
+    except Exception:
+        logger.exception('Claude messages.create failed in chat')
+        raise
 
 def format_transactions_for_prompt(transactions: List[Dict]) -> str:
     """Format transactions for the AI prompt (rand, with the account)."""
