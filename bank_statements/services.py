@@ -208,34 +208,34 @@ class BankStatementService:
                     candidate_rows, user_id, account_id)
                 duplicate_count = sum(1 for r in dup_flags if r.get('duplicate'))
 
-                if duplicate_count and not confirm_duplicates:
-                    error_msg = (
-                        f'{duplicate_count} row(s) match existing transactions '
-                        '(same date, amount and description). Submit again with '
-                        '"Import anyway" to add only the non-duplicate rows, '
-                        'or cancel to leave your books unchanged.'
-                    )
+                if duplicate_count == len(candidate_rows):
+                    existing = self._existing_import_for_row(
+                        user_id, candidate_rows[0])
+                    error_msg = self._duplicate_statement_refusal_message(
+                        file.filename, existing)
                     upload.set_error(error_msg)
                     db.session.commit()
                     return False, {
                         'success': False,
-                        'duplicate_warning': True,
-                        'requires_confirmation': True,
+                        'duplicate_refused': True,
                         'duplicate_count': duplicate_count,
                         'error': error_msg,
+                        'existing_file_id': existing['file_id'] if existing else None,
+                        'existing_filename': existing['filename'] if existing else None,
+                        'existing_upload_date': existing['upload_date'] if existing else None,
                         'rows_skipped': rows_skipped,
                         'processing_notes': processing_notes,
                     }
 
-                if duplicate_count and confirm_duplicates:
+                if duplicate_count:
                     keep_indexes = {
                         i for i, row in enumerate(dup_flags) if not row.get('duplicate')
                     }
                     df = df.iloc[sorted(keep_indexes)].reset_index(drop=True)
                     processing_notes.append(
-                        f'Skipped {duplicate_count} duplicate row(s) on confirmed import.'
+                        f'Skipped {duplicate_count} row(s) already in your books '
+                        f'(same date, amount and description).'
                     )
-
                 uploaded_file = self.create_uploaded_file_record(
                     file.filename, user_id, bank_account_id=account_id)
 
@@ -309,6 +309,61 @@ class BankStatementService:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
                 logger.info("Cleaned up temporary file")
+
+    def _existing_import_for_row(
+        self, user_id: int, row: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """UploadedFile that already holds a matching transaction, if any."""
+        try:
+            when = datetime.strptime(str(row['date']), '%Y-%m-%d')
+            amount = float(row['amount'])
+            desc = str(row.get('description') or '')
+            match = Transaction.query.filter(
+                Transaction.user_id == user_id,
+                Transaction.date >= when,
+                Transaction.date < when + timedelta(days=1),
+                Transaction.amount == amount,
+                Transaction.description == desc,
+            ).order_by(Transaction.id.asc()).first()
+            if match is None or not match.file_id:
+                return None
+            stmt = UploadedFile.query.filter_by(
+                id=match.file_id, user_id=user_id).first()
+            if stmt is None:
+                return None
+            uploaded = stmt.upload_date
+            if uploaded is not None and hasattr(uploaded, 'strftime'):
+                uploaded_label = uploaded.strftime('%Y-%m-%d')
+            else:
+                uploaded_label = str(uploaded) if uploaded else ''
+            return {
+                'file_id': stmt.id,
+                'filename': stmt.filename,
+                'upload_date': uploaded_label,
+            }
+        except Exception as exc:
+            logger.error('Could not resolve existing import for duplicate: %s', exc)
+            return None
+
+    @staticmethod
+    def _duplicate_statement_refusal_message(
+        attempted_filename: str, existing: Optional[Dict[str, Any]],
+    ) -> str:
+        name = (attempted_filename or 'this file').strip()
+        if existing and existing.get('filename'):
+            prior = existing['filename']
+            when = existing.get('upload_date') or 'an earlier date'
+            return (
+                f'Nothing was imported — every row in {name} is already in your books '
+                f'from the statement imported as "{prior}" on {when}. '
+                f'Open Analyze Data to review that import. '
+                f'Uploading the same file again would double-count your reports.'
+            )
+        return (
+            f'Nothing was imported — every row in {name} matches transactions '
+            f'already in your books (same date, amount and description). '
+            f'Open Analyze Data to find the existing import.'
+        )
 
     def _flag_spreadsheet_duplicates(
         self,

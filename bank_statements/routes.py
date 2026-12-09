@@ -175,26 +175,15 @@ def upload():
                     confirm_duplicates=confirm_duplicates,
                 )
 
-                if not success and response.get('requires_confirmation'):
+                if not success and response.get('duplicate_refused'):
                     logger.info(
-                        'Upload paused for duplicate confirmation (user %s)',
+                        'Duplicate statement upload refused (user %s)',
                         current_user.id,
                     )
                     if is_ajax:
                         return jsonify(response), 409
-                    flash(response.get('error', 'Possible duplicate rows detected.'), 'warning')
-                    for note in response.get('processing_notes') or []:
-                        flash(note, 'info')
-                    return render_template(
-                        'bank_statements/upload.html',
-                        form=form,
-                        bank_accounts=bank_accounts,
-                        recent_uploads=BankStatementUpload.query.filter_by(
-                            user_id=current_user.id
-                        ).order_by(BankStatementUpload.upload_date.desc()).limit(10).all(),
-                        pending_duplicate_upload=True,
-                        duplicate_message=response.get('error'),
-                    )
+                    flash(response.get('error', 'This statement is already imported.'), 'warning')
+                    return redirect(url_for('bank_statements.upload'))
 
                 if success:
                     logger.info(f"Successfully processed upload for user {current_user.id}")
