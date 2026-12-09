@@ -69,8 +69,16 @@ def send_message():
             except (TypeError, ValueError):
                 file_id = None
 
+        financial_year = data.get('financial_year')
+        if financial_year is not None:
+            try:
+                financial_year = int(financial_year)
+            except (TypeError, ValueError):
+                financial_year = None
+
         try:
-            context = get_financial_context(current_user.id, file_id=file_id)
+            context = get_financial_context(
+                current_user.id, file_id=file_id, financial_year=financial_year)
         except Exception:
             logger.exception(
                 'Chat context build failed for user %s', current_user.id)
@@ -78,7 +86,6 @@ def send_message():
                 'success': True,
                 'response': CHAT_AI_UNAVAILABLE_USER_MESSAGE,
             })
-
         logger.info(f"Processing chat message for user {current_user.id}")
 
         client = get_openai_client()
@@ -138,7 +145,9 @@ def get_context():
     """Get current financial context for the chat."""
     try:
         file_id = request.args.get('file_id', type=int)
-        context = get_financial_context(current_user.id, file_id=file_id)
+        financial_year = request.args.get('financial_year', type=int)
+        context = get_financial_context(
+            current_user.id, file_id=file_id, financial_year=financial_year)
         logger.info(f"Retrieved financial context for user {current_user.id}")
         return jsonify({
             'success': True,
@@ -151,10 +160,15 @@ def get_context():
             'error': str(e)
         })
 
-def get_financial_context(user_id: int, file_id: Optional[int] = None) -> Dict:
+def get_financial_context(
+    user_id: int,
+    file_id: Optional[int] = None,
+    financial_year: Optional[int] = None,
+) -> Dict:
     """Read-only books + current bank statement for the assistant."""
     try:
-        context = build_chat_context(user_id, file_id=file_id)
+        context = build_chat_context(
+            user_id, file_id=file_id, financial_year=financial_year)
         logger.info(f"Financial context generated for user {user_id}")
         return context
     except Exception as e:
@@ -181,21 +195,30 @@ def generate_ai_response(client, message: str, context: Dict) -> str:
     """Generate AI response with financial context."""
     try:
         # Create prompt with context
+        dash_income = context.get('dashboard_total_income', context.get('ledger_income', 0))
+        dash_expenses = context.get('dashboard_total_expenses', context.get('ledger_expenses', 0))
+        dash_net = context.get('dashboard_net', context.get('ledger_net', 0))
+        dash_txn = context.get('dashboard_transaction_count', context.get('total_transactions', 0))
+        fy_label = context.get('period_label') or 'financial year'
+
         prompt = f"""As a financial AI assistant, help the user with their query. Here's the current context:
 
-Period: the {context.get('period_label') or 'period'} {context.get('period_start', '')} to {context.get('period_end', '')}.
+Period: {fy_label} {context.get('period_start', '')} to {context.get('period_end', '')}.
 All amounts are South African rand (R).
 
-Trial balance (ledger view) — income and expenses from categorised postings for this financial year:
-- Income: R{context.get('ledger_income', context.get('income', 0)):,.2f}
-- Expenses: R{context.get('ledger_expenses', context.get('expenses', 0)):,.2f}
-- Net: R{context.get('ledger_net', context.get('balance', 0)):,.2f}
+Dashboard totals (ledger / trial balance — SAME basis as the main dashboard cards for this {fy_label}):
+- Total Income: R{dash_income:,.2f}
+- Total Expenses: R{dash_expenses:,.2f}
+- Net: R{dash_net:,.2f}
+- Transaction count in this financial year: {dash_txn}
 
-Bank activity (FY) — raw bank-signed lines in the period (not ledger postings):
-- Money in: R{context['income']:,.2f}
-- Money out: R{context['expenses']:,.2f}
-- Net: R{context['balance']:,.2f}
-- Transactions in the period: {context['total_transactions']} ({context.get('uncategorised', 0)} not yet categorised)
+When the user asks for total income, total expenses, how many transactions, or net profit for the company or financial year, answer ONLY from the Dashboard totals above — not from bank activity below.
+
+Bank activity (FY) — sum of bank-signed line amounts in the period (deposits vs payments; differs from dashboard if lines are not yet on income/expense accounts):
+- Money in: R{context.get('bank_money_in', context['income']):,.2f}
+- Money out: R{context.get('bank_money_out', context['expenses']):,.2f}
+- Net cash movement: R{context['balance']:,.2f}
+- Bank lines in the period: {context['total_transactions']} ({context.get('uncategorised', 0)} not yet categorised on a real account)
 
 Totals by account in the period (money in positive, money out negative):
 {format_account_totals_for_prompt(context.get('account_totals', []))}

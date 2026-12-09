@@ -34,7 +34,7 @@ def test_context_covers_every_transaction_in_the_period_with_account_totals(cana
         ctx = get_financial_context(uid)
     assert ctx['total_transactions'] == 12
     assert ctx['lines_shown'] == 12
-    assert ctx['period_label'] == 'financial year'
+    assert ctx['period_label'].startswith('FY ')
     totals = {r['account']: r for r in ctx['account_totals']}
     assert totals['Sales']['total'] == 6000.0 and totals['Sales']['count'] == 6
     assert totals['Rent']['total'] == -2400.0
