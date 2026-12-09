@@ -104,10 +104,14 @@ def file_trial_balance(ref: str, *, filename: str, content: bytes, ctx, key: str
         raise _Refused("This client is not linked to a FileIt folder on the "
                        "Practice Club roster. Link the client to FileIt in My "
                        "Practice first.")
+    from models import CompanySettings
+
+    period_end_inclusive = CompanySettings.financial_year_period_end_inclusive(
+        ctx.end_date)
     metadata = {
         "type": "trial_balance",
         "period_start": ctx.start_date.strftime("%Y-%m-%d"),
-        "period_end": ctx.end_date.strftime("%Y-%m-%d"),
+        "period_end": period_end_inclusive.strftime("%Y-%m-%d"),
         "row_count": len(ctx.rows),
     }
     try:
