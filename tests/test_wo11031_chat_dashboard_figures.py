@@ -161,8 +161,82 @@ def test_chat_prompt_bridges_ledger_income_to_bank_money_in(canary_app):
     assert 'Money in: R25,000.00' in prompt
     assert 'R15,000.00' in prompt
     assert 'still on the bank account' in prompt
-    assert 'R10,000.00 + R15,000.00 = R25,000.00' in prompt
+    assert 'R10,000.00 + R15,000.00 + R0.00 = R25,000.00' in prompt
+    assert 'non-bank assets / loans' in prompt
     assert 'never call them inconsistent' in prompt.lower()
+
+
+def test_chat_prompt_three_bucket_deposits_foot_to_bank_money_in(canary_app):
+    """Loan/asset deposit + income + bank-stamped must sum to bank money in."""
+    from models import db, User, CompanySettings, Account, Transaction, UploadedFile
+    from chat.routes import generate_ai_response, get_financial_context
+
+    email = 'threebuck@test.com'
+    with canary_app.app_context():
+        user = User(username='threebuck', email=email, subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(
+            user_id=user.id, company_name='Buckets Co', financial_year_end=2))
+        bank = Account(
+            link='ca.810.033', name='Bank', category='Assets',
+            user_id=user.id, is_active=True)
+        sales = Account(
+            link='i.100.033', name='Sales', category='Income',
+            user_id=user.id, is_active=True)
+        loan = Account(
+            link='ca.340.033', name='Staff Loans', category='Assets',
+            user_id=user.id, is_active=True)
+        db.session.add_all([bank, sales, loan])
+        db.session.commit()
+        stmt = UploadedFile(filename='b.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(stmt)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 5, 1), description='Sale',
+            amount=10000.0, user_id=user.id, account_id=sales.id, file_id=stmt.id,
+            explanation='Revenue'))
+        db.session.add(Transaction(
+            date=datetime(2025, 5, 2), description='Loan repayment',
+            amount=8000.0, user_id=user.id, account_id=loan.id, file_id=stmt.id,
+            explanation='Repayment'))
+        db.session.add(Transaction(
+            date=datetime(2025, 6, 1), description='Uncoded',
+            amount=7000.0, user_id=user.id, account_id=bank.id, file_id=stmt.id))
+        db.session.commit()
+        uid = user.id
+
+    with canary_app.app_context():
+        ctx = get_financial_context(uid, financial_year=2025)
+
+    assert ctx['bank_money_in'] == 25000.0
+    b = ctx['deposit_buckets']
+    assert b['deposits_categorised_to_income'] == 10000.0
+    assert b['deposits_categorised_to_non_bank_asset_or_loan'] == 8000.0
+    assert b['deposits_still_on_bank_account'] == 7000.0
+    assert (
+        b['deposits_categorised_to_income']
+        + b['deposits_still_on_bank_account']
+        + b['deposits_categorised_to_non_bank_asset_or_loan']
+    ) == b['bank_money_in']
+
+    seen = {}
+
+    class _Client:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen['prompt'] = kw['messages'][0]['content']
+                class R:
+                    content = [type('T', (), {'text': 'ok'})()]
+                return R()
+
+    generate_ai_response(_Client(), 'Explain deposits?', ctx)
+    prompt = seen['prompt']
+    assert 'R8,000.00' in prompt
+    assert 'R7,000.00' in prompt
+    assert 'R10,000.00 + R7,000.00 + R8,000.00 = R25,000.00' in prompt
 
 
 def test_chat_prompt_pins_dashboard_totals_for_income_questions(canary_app):

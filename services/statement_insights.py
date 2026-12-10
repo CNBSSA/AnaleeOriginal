@@ -70,6 +70,7 @@ def analyze_statement_transactions(transactions: Sequence[Dict]) -> Dict[str, An
 
     inflow = 0.0
     outflow = 0.0
+    expense_refund_inflow = 0.0
     spending: Dict[str, Dict[str, float]] = defaultdict(lambda: {'total': 0.0, 'count': 0})
     payee_outflows: Dict[str, List[float]] = defaultdict(list)
     monthly: Dict[str, Dict[str, float]] = defaultdict(
@@ -81,6 +82,8 @@ def analyze_statement_transactions(transactions: Sequence[Dict]) -> Dict[str, An
         amount = float(row.get('amount') or 0)
         if amount > 0:
             inflow += amount
+            if (row.get('category') or '').strip() == 'Expenses':
+                expense_refund_inflow += amount
         elif amount < 0:
             outflow += abs(amount)
             all_outflow_amounts.append(abs(amount))
@@ -183,6 +186,10 @@ def analyze_statement_transactions(transactions: Sequence[Dict]) -> Dict[str, An
         'totals': {
             'inflow': round(inflow, 2),
             'outflow': round(outflow, 2),
+            'outflow_gross': round(outflow, 2),
+            'expense_refund_inflow': round(expense_refund_inflow, 2),
+            'outflow_net_of_expense_refunds': round(
+                outflow - expense_refund_inflow, 2),
             'net': round(inflow - outflow, 2),
             'count': len(rows),
         },
@@ -198,10 +205,20 @@ def format_statement_analysis_for_prompt(analysis: Dict[str, Any]) -> str:
         'Bank statement pattern analysis (from actual lines in this period):',
         f"- Transactions: {analysis['totals']['count']}",
         f"- Money in: R{analysis['totals']['inflow']:,.2f}",
-        f"- Money out: R{analysis['totals']['outflow']:,.2f}",
+        f"- Money out (gross payments on statement): "
+        f"R{analysis['totals']['outflow_gross']:,.2f}",
+    ]
+    refunds = float(analysis['totals'].get('expense_refund_inflow') or 0)
+    if refunds:
+        lines.append(
+            f"- Expense refunds / credits on statement: R{refunds:,.2f}"
+        )
+    lines.extend([
+        f"- Money out (net of expense refunds — ledger-aligned): "
+        f"R{analysis['totals']['outflow_net_of_expense_refunds']:,.2f}",
         f"- Net: R{analysis['totals']['net']:,.2f}",
         f"- Cash-flow trend (month-on-month): {analysis['cash_flow_trend']}",
-    ]
+    ])
     if analysis['top_spending']:
         lines.append('- Top spending (from statement activity):')
         for item in analysis['top_spending'][:5]:

@@ -35,6 +35,7 @@ def test_insights_header_income_excludes_uncoded_bank_receipts():
             'amount': 87600.0,
             'category': 'Income',
             'account_name': 'Sales',
+            'account_link': 'i.100.000',
         },
         {
             'date': '2025-06-01',
@@ -42,6 +43,7 @@ def test_insights_header_income_excludes_uncoded_bank_receipts():
             'amount': 15000.0,
             'category': 'Assets',
             'account_name': 'Bank Cheque Account 1',
+            'account_link': 'ca.810.001',
         },
     ]
     summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
@@ -51,6 +53,57 @@ def test_insights_header_income_excludes_uncoded_bank_receipts():
     assert _category_total(summary, 'Income') == 87600.0
     assert _category_total(summary, 'Assets') == 15000.0
     assert _category_total(summary, 'Income') == _parse_summary_line(summary, 'Total Income')
+    assert 'Bank money in (all deposit lines' in summary
+    assert 'R102,600.00' in summary
+    assert 'Deposits still on the bank account' in summary
+    assert 'R15,000.00' in summary
+    assert 'R87,600.00 + R15,000.00 + R0.00 = R102,600.00' in summary
+
+
+def test_insights_bridge_specimen_r10k_ledger_r25k_money_in():
+    rows = [
+        {
+            'date': '2025-05-01',
+            'description': 'Sale',
+            'amount': 10000.0,
+            'category': 'Income',
+            'account_name': 'Sales',
+            'account_link': 'i.100.000',
+        },
+        {
+            'date': '2025-06-01',
+            'description': 'Uncoded',
+            'amount': 15000.0,
+            'category': 'Assets',
+            'account_name': 'Bank',
+            'account_link': 'ca.810.001',
+        },
+    ]
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+    assert 'Total Income: R10,000.00' in summary
+    assert 'R10,000.00 + R15,000.00 + R0.00 = R25,000.00' in summary
+
+
+def test_statement_activity_labels_expense_gross_and_ledger_net():
+    rows = [
+        {
+            'date': '2025-04-10',
+            'description': 'Rent paid',
+            'amount': -1000.0,
+            'category': 'Expenses',
+        },
+        {
+            'date': '2025-04-11',
+            'description': 'Rent credit',
+            'amount': 400.0,
+            'category': 'Expenses',
+        },
+    ]
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+    assert _parse_summary_line(summary, 'Total Expenses') == 600.0
+    assert 'Money out (gross payments on statement): R1,000.00' in summary
+    assert 'Expense refunds / credits on statement: R400.00' in summary
+    assert 'Money out (net of expense refunds — ledger-aligned): R600.00' in summary
 
 
 def test_category_breakdown_uses_signed_net_on_income_not_abs():

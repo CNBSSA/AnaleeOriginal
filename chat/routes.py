@@ -190,6 +190,14 @@ def get_financial_context(
             'lines_shown': 0,
             'statement': None,
             'bank_deposits_not_on_income_accounts': 0,
+            'bank_deposits_to_income_accounts': 0,
+            'bank_deposits_to_non_bank_asset_or_loan': 0,
+            'deposit_buckets': {
+                'bank_money_in': 0,
+                'deposits_categorised_to_income': 0,
+                'deposits_still_on_bank_account': 0,
+                'deposits_categorised_to_non_bank_asset_or_loan': 0,
+            },
         }
 
 def generate_ai_response(client, message: str, context: Dict) -> str:
@@ -202,7 +210,16 @@ def generate_ai_response(client, message: str, context: Dict) -> str:
         dash_txn = context.get('dashboard_transaction_count', context.get('total_transactions', 0))
         fy_label = context.get('period_label') or 'financial year'
         bank_in = context.get('bank_money_in', context.get('income', 0))
-        not_on_income = context.get('bank_deposits_not_on_income_accounts', 0)
+        buckets = context.get('deposit_buckets') or {}
+        inc_dep = float(buckets.get(
+            'deposits_categorised_to_income',
+            context.get('bank_deposits_to_income_accounts', 0)))
+        bank_dep = float(buckets.get(
+            'deposits_still_on_bank_account',
+            context.get('bank_deposits_not_on_income_accounts', 0)))
+        asset_dep = float(buckets.get(
+            'deposits_categorised_to_non_bank_asset_or_loan',
+            context.get('bank_deposits_to_non_bank_asset_or_loan', 0)))
 
         prompt = f"""As a financial AI assistant, help the user with their query. Here's the current context:
 
@@ -218,9 +235,11 @@ Dashboard totals (ledger / trial balance — SAME basis as the main dashboard ca
 Ledger income vs bank money in (NOT a discrepancy — different scopes):
 - Ledger / categorised income (income accounts, dashboard basis): R{dash_income:,.2f}
 - Bank money in (all FY deposit lines on statements): R{bank_in:,.2f}
-- Deposits not yet on income accounts (still on the bank account): R{not_on_income:,.2f}
-- Bank money in = categorised income deposits + deposits still on the bank account
-  (R{dash_income:,.2f} + R{not_on_income:,.2f} = R{bank_in:,.2f} when deposits are either income-coded or bank-stamped).
+- Deposits categorised to income accounts: R{inc_dep:,.2f}
+- Deposits still on the bank account (uncategorised): R{bank_dep:,.2f}
+- Deposits categorised to non-bank assets / loans: R{asset_dep:,.2f}
+- Bank money in = income deposits + bank-stamped + non-bank asset/loan
+  (R{inc_dep:,.2f} + R{bank_dep:,.2f} + R{asset_dep:,.2f} = R{bank_in:,.2f}).
 
 When the user asks for total income, total expenses, how many transactions, or net profit for the company or financial year, answer ONLY from the Dashboard totals above — not from bank activity below.
 

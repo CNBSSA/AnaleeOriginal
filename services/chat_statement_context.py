@@ -18,6 +18,7 @@ from services.analyze_processing import (
     transaction_needs_processing,
 )
 from services.dashboard_fy_snapshot import dashboard_fy_snapshot
+from services.deposit_reconciliation import deposit_buckets_from_transactions
 from services.workspace_fy import bounds_for_fy_start, default_fy_start_year
 
 # Keep prompts bounded; the cap is stated in the assistant prompt.
@@ -153,10 +154,8 @@ def build_chat_context(
     bank_income = sum(t.amount for t in fy_transactions if t.amount > 0)
     bank_expenses = abs(sum(t.amount for t in fy_transactions if t.amount < 0))
     bank_net = bank_income - bank_expenses
-    bank_deposits_not_on_income = sum(
-        float(t.amount) for t in fy_transactions
-        if t.amount > 0 and not has_real_account_assignment(t)
-    )
+    deposit_buckets = deposit_buckets_from_transactions(fy_transactions)
+    bank_deposits_not_on_income = deposit_buckets['deposits_still_on_bank_account']
 
     by_account: Dict[str, Dict] = {}
     uncategorised = 0
@@ -227,6 +226,11 @@ def build_chat_context(
         'bank_money_in': float(bank_income),
         'bank_money_out': float(bank_expenses),
         'bank_deposits_not_on_income_accounts': float(bank_deposits_not_on_income),
+        'bank_deposits_to_income_accounts': deposit_buckets[
+            'deposits_categorised_to_income'],
+        'bank_deposits_to_non_bank_asset_or_loan': deposit_buckets[
+            'deposits_categorised_to_non_bank_asset_or_loan'],
+        'deposit_buckets': deposit_buckets,
         'account_totals': account_totals,
         'account_balances': account_balances,
         'balance_accounts_shown': len(account_balances),

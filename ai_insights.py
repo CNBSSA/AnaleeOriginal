@@ -6,6 +6,10 @@ import anthropic
 from anthropic import APIError, RateLimitError
 from nlp_utils import get_claude_client as get_openai_client, categorize_transaction
 from config import CLAUDE_MODEL
+from services.deposit_reconciliation import (
+    deposit_buckets_from_rows,
+    format_income_bridge_for_prompt,
+)
 from services.statement_insights import (
     analyze_statement_transactions,
     format_statement_analysis_for_prompt,
@@ -269,11 +273,18 @@ class FinancialInsightsGenerator:
             else:
                 categories[category]['total'] += abs(amount)
 
+        buckets = deposit_buckets_from_rows(transactions)
+        bridge_block = format_income_bridge_for_prompt(
+            ledger_income=total_income,
+            buckets=buckets,
+        )
+
         summary = (
             f"Financial Summary:\n"
             f"Total Income: R{total_income:,.2f}\n"
             f"Total Expenses: R{total_expenses:,.2f}\n"
             f"Transaction Count: {transaction_count}\n\n"
+            f"{bridge_block}\n"
             f"{statement_block}\n\n"
             f"Ledger category breakdown:\n"
         )
