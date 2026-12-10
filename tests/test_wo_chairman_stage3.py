@@ -107,8 +107,9 @@ def test_duplicate_csv_upload_warns_and_aborts(canary_app):
         content_type='multipart/form-data',
         headers={'X-Requested-With': 'XMLHttpRequest'},
     )
+    assert r2.status_code == 409
     body = r2.get_json()
-    assert body.get('duplicate_warning') or body.get('requires_confirmation'), body
+    assert body.get('duplicate_refused') is True, body
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=uid).count() == count_after_first
 
