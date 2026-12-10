@@ -160,7 +160,8 @@ def test_chat_prompt_bridges_ledger_income_to_bank_money_in(canary_app):
     assert 'Total Income: R10,000.00' in prompt
     assert 'Money in: R25,000.00' in prompt
     assert 'R15,000.00' in prompt
-    assert 'still on the bank account' in prompt
+    assert 'bank-stamped split' in prompt
+    assert 'uncategorised' not in prompt.lower().split('bank lines')[0]
     assert 'R10,000.00 + R15,000.00 + R0.00 = R25,000.00' in prompt
     assert 'non-bank assets / loans' in prompt
     assert 'never call them inconsistent' in prompt.lower()

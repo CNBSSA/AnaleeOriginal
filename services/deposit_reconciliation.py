@@ -8,6 +8,11 @@ from services.analyze_processing import _account_link_is_bank
 _INCOME = 'Income'
 _NON_BANK_CATEGORIES = frozenset({'Assets', 'Liabilities', 'Equity'})
 
+# Display only — bucket key ``deposits_still_on_bank_account`` unchanged.
+BANK_STAMP_BUCKET_LABEL = (
+    'Deposits in the bank-stamped split (bank-type account lines; may be categorised)'
+)
+
 
 def _row_category(row: Mapping[str, Any]) -> str:
     return str(row.get('category') or '').strip()
@@ -77,7 +82,7 @@ def format_income_bridge_for_prompt(
         f'- Ledger / categorised income (income accounts): R{ledger_income:,.2f}\n'
         f'- Bank money in (all deposit lines in this period): R{money_in:,.2f}\n'
         f'- Deposits categorised to income accounts: R{inc:,.2f}\n'
-        f'- Deposits still on the bank account (uncategorised): R{bank:,.2f}\n'
+        f'- {BANK_STAMP_BUCKET_LABEL}: R{bank:,.2f}\n'
         f'- Deposits categorised to non-bank assets / loans: R{asset:,.2f}\n'
         f'- Bank money in = income deposits + bank-stamped + non-bank asset/loan '
         f'(R{inc:,.2f} + R{bank:,.2f} + R{asset:,.2f} = R{money_in:,.2f})\n'

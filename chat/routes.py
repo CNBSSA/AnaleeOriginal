@@ -12,6 +12,7 @@ from sqlalchemy import or_
 
 from models import Transaction
 from services.chat_statement_context import build_chat_context
+from services.deposit_reconciliation import BANK_STAMP_BUCKET_LABEL
 from ai_insights import FinancialInsightsGenerator
 from nlp_utils import get_claude_client as get_openai_client
 from config import CLAUDE_MODEL
@@ -236,7 +237,7 @@ Ledger income vs bank money in (NOT a discrepancy — different scopes):
 - Ledger / categorised income (income accounts, dashboard basis): R{dash_income:,.2f}
 - Bank money in (all FY deposit lines on statements): R{bank_in:,.2f}
 - Deposits categorised to income accounts: R{inc_dep:,.2f}
-- Deposits still on the bank account (uncategorised): R{bank_dep:,.2f}
+- {BANK_STAMP_BUCKET_LABEL}: R{bank_dep:,.2f}
 - Deposits categorised to non-bank assets / loans: R{asset_dep:,.2f}
 - Bank money in = income deposits + bank-stamped + non-bank asset/loan
   (R{inc_dep:,.2f} + R{bank_dep:,.2f} + R{asset_dep:,.2f} = R{bank_in:,.2f}).

@@ -55,7 +55,8 @@ def test_insights_header_income_excludes_uncoded_bank_receipts():
     assert _category_total(summary, 'Income') == _parse_summary_line(summary, 'Total Income')
     assert 'Bank money in (all deposit lines' in summary
     assert 'R102,600.00' in summary
-    assert 'Deposits still on the bank account' in summary
+    assert 'bank-stamped split' in summary
+    assert 'uncategorised' not in summary.lower()
     assert 'R15,000.00' in summary
     assert 'R87,600.00 + R15,000.00 + R0.00 = R102,600.00' in summary
 
@@ -104,6 +105,37 @@ def test_statement_activity_labels_expense_gross_and_ledger_net():
     assert 'Money out (gross payments on statement): R1,000.00' in summary
     assert 'Expense refunds / credits on statement: R400.00' in summary
     assert 'Money out (net of expense refunds — ledger-aligned): R600.00' in summary
+    assert 'Top spending (gross payments on statement' in summary
+    assert 'R1,000.00 gross' in summary
+
+
+def test_expense_refund_bank_bucket_label_does_not_claim_uncategorised():
+    """+R400 expense refund uses bank-stamped bucket — label must not say uncategorised."""
+    rows = [
+        {
+            'date': '2025-04-10',
+            'description': 'Rent paid',
+            'amount': -1000.0,
+            'category': 'Expenses',
+            'account_link': 'e.400.000',
+        },
+        {
+            'date': '2025-04-11',
+            'description': 'Rent credit',
+            'amount': 400.0,
+            'category': 'Expenses',
+            'account_link': 'e.400.000',
+        },
+    ]
+    from services.deposit_reconciliation import deposit_buckets_from_rows
+
+    buckets = deposit_buckets_from_rows(rows)
+    assert buckets['deposits_still_on_bank_account'] == 400.0
+
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+    assert 'uncategorised' not in summary.lower()
+    assert 'bank-stamped split' in summary
+    assert 'may be categorised' in summary
 
 
 def test_category_breakdown_uses_signed_net_on_income_not_abs():

@@ -220,10 +220,13 @@ def format_statement_analysis_for_prompt(analysis: Dict[str, Any]) -> str:
         f"- Cash-flow trend (month-on-month): {analysis['cash_flow_trend']}",
     ])
     if analysis['top_spending']:
-        lines.append('- Top spending (from statement activity):')
+        lines.append(
+            '- Top spending (gross payments on statement — before expense refunds):'
+        )
         for item in analysis['top_spending'][:5]:
             lines.append(
-                f"  • {item['label']}: R{item['total']:,.2f} ({item['count']} lines)"
+                f"  • {item['label']}: R{item['total']:,.2f} gross "
+                f"({item['count']} lines)"
             )
     if analysis['recurring_payments']:
         lines.append('- Recurring outflows detected:')
