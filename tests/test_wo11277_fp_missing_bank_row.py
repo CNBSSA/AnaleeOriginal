@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from models import Account, CompanySettings, Transaction, UploadedFile, User, db
-from reports.routes import build_financial_position_accounts
+from reports.routes import _account_totals, build_financial_position_accounts
 from reports.trial_balance_service import load_trial_balance
 
 ROUTE_EMAIL = 'fp77route@example.com'
@@ -179,3 +179,53 @@ def test_financial_position_route_lists_bank_row_and_total_assets(canary_app):
     assert _money(body, 'Bank Cheque Account 1') == 50000.00, (
         'route omitted the bank although the trial balance carries R50 000')
     assert _money(body, 'Total Assets') == 50000.00
+
+
+def test_non_bank_asset_on_fp_uses_trial_balance_not_movement_sum(canary_app):
+    """Mutation B guard: non-bank asset TB debit (+R25 000) ≠ movement (−R25 000)."""
+    app = canary_app
+    email = 'fp77motor@example.com'
+    password = 'Sup3rSecret!'
+    client = app.test_client()
+    client.post('/auth/register', data={
+        'username': 'fp77motor',
+        'email': email,
+        'password': password,
+        'confirm_password': password,
+    })
+    client.post('/auth/login', data={'email': email, 'password': password})
+
+    fy_end_exclusive = datetime(2026, 3, 1)
+    with app.app_context():
+        user = User.query.filter_by(email=email).first()
+        settings = CompanySettings.query.filter_by(user_id=user.id).first()
+        if settings is None:
+            settings = CompanySettings(user_id=user.id)
+            db.session.add(settings)
+        settings.company_name = 'FP77 Motor Co'
+        settings.financial_year_end = 2
+        db.session.commit()
+
+        uid = user.id
+        bank = _account(uid, 'ca.810.001', 'Bank Cheque Account 1', 'Assets')
+        motor = _account(uid, 'ca.500.000', 'Motor Vehicles', 'Assets')
+        stmt = _statement(uid, bank)
+        _line(uid, stmt, motor, -25000.0, when=datetime(2025, 5, 1))
+        db.session.commit()
+        movement, _ = _account_totals([motor.id], fy_end_exclusive).get(
+            motor.id, (0, 0))
+        ctx = load_trial_balance(uid, as_at=datetime(2026, 2, 28))
+        tb_motor = {r.link: r.amount for r in ctx.rows}['ca.500.000']
+
+    assert tb_motor == Decimal('25000.00')
+    assert movement == -25000.0
+
+    body = _page(client, '/financial-position?financial_year=2025', 'Total Assets')
+    shown = _money(body, 'Motor Vehicles')
+    assert shown == 25000.00, (
+        'route must show R25 000.00 from the trial balance, not R-25 000 movement')
+    assert shown != movement, (
+        f'single-legged movement is {movement}; FP must not echo that figure')
+    assert _money(body, 'Bank Cheque Account 1') == -25000.00
+    assert _money(body, 'Total Assets') == 0.00, (
+        'TB net for bank leg and motor must still foot; motor row alone carries the rule')

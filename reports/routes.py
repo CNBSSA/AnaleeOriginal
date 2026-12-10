@@ -148,13 +148,13 @@ def build_financial_position_accounts(
 
     Balances follow the trial balance's signed convention (positive = debit,
     negative = credit). Liability rows are negated for presentation so normal
-  issuer-credit balances stay positive; a debit on a liability or credit on an
+    issuer-credit balances stay positive; a debit on a liability or credit on an
     asset shows as a negative contra amount. Single-legged movement sums are
     only a fallback when no trial-balance figure exists for the link.
 
     An account is listed when it has movement lines on its own id **or** a
-    non-zero trial-balance row (e.g. a fully categorised bank whose balance
-    lives only on the TB bank leg).
+    trial-balance row (including zero; ``None`` means absent — e.g. a fully
+    categorised bank whose balance lives only on the TB bank leg).
     """
     tb_amounts_by_link = tb_amounts_by_link or {}
     tb_bank_balances_by_link = tb_bank_balances_by_link or {}
