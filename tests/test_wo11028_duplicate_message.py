@@ -74,6 +74,47 @@ def test_duplicate_upload_refused_with_truthful_existing_import_message(canary_a
     assert 'confirm_duplicates' not in upload_html
 
 
+def test_partial_duplicate_csv_imports_new_rows_with_skip_note(canary_app):
+    """One duplicate row + one new row must import the new row without confirmation."""
+    from models import Transaction, db
+
+    client, bank_id, uid = _client_with_bank(
+        canary_app, email='d28part@test.com', username='d28part')
+    first = (
+        b'Date,Description,Amount\n'
+        b'2025-04-01,OLD LINE,100.00\n'
+    )
+    second = (
+        b'Date,Description,Amount\n'
+        b'2025-04-01,OLD LINE,100.00\n'
+        b'2025-04-02,NEW LINE,50.00\n'
+    )
+    r1 = _upload_csv(client, bank_id, 'first.csv', first)
+    assert r1.status_code == 200
+    assert r1.json.get('success') is True
+
+    with canary_app.app_context():
+        count_after_first = Transaction.query.filter_by(user_id=uid).count()
+        assert count_after_first == 1
+
+    r2 = _upload_csv(client, bank_id, 'mixed.csv', second)
+    assert r2.status_code == 200, r2.get_json()
+    body = r2.get_json()
+    assert body.get('success') is True, body
+    assert body.get('duplicate_refused') is not True
+    assert not body.get('requires_confirmation'), body
+
+    notes = ' '.join(body.get('processing_notes') or [])
+    assert 'Skipped' in notes and 'already in your books' in notes, notes
+
+    with canary_app.app_context():
+        assert Transaction.query.filter_by(user_id=uid).count() == count_after_first + 1
+        assert Transaction.query.filter_by(
+            user_id=uid, description='NEW LINE').count() == 1
+        assert Transaction.query.filter_by(
+            user_id=uid, description='OLD LINE').count() == 1
+
+
 def test_different_file_still_imports(canary_app):
     from models import Transaction, db
 
