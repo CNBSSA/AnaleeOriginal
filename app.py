@@ -12,7 +12,12 @@ from sqlalchemy import text
 from flask_apscheduler import APScheduler
 from flask_wtf.csrf import CSRFProtect
 from flask_login import LoginManager, current_user
-from config import MAX_UPLOAD_BYTES, ProductionConfig, env_flag
+from config import (
+    MAX_UPLOAD_BYTES,
+    ProductionConfig,
+    env_flag,
+    resolve_club_hub_home_url,
+)
 
 # Configure logging with detailed format
 logging.basicConfig(
@@ -287,7 +292,8 @@ def create_app(env=None):
             # left to the browser (work-orders #69, R7).
             'SESSION_COOKIE_SAMESITE': 'Lax',
             'REMEMBER_COOKIE_SECURE': secure_cookies,
-            'REMEMBER_COOKIE_HTTPONLY': True
+            'REMEMBER_COOKIE_HTTPONLY': True,
+            'CLUB_HUB_HOME_URL': resolve_club_hub_home_url(),
         })
 
         # ProductionConfig (config.py) was never applied — create_app imported
