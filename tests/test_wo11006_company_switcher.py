@@ -7,8 +7,6 @@ from datetime import datetime
 import pytest
 
 from test_practice_layer import (
-    RETURN_URL,
-    SECRET,
     _enable,
     _login,
     _mk_accountant,
@@ -17,7 +15,6 @@ from test_practice_layer import (
 
 PASSWORD = "pw-123456"
 SWITCHER_MENU_ID = 'id="company-switcher-menu"'
-ACTIVE_LABEL_ID = 'id="company-switcher-active-label"'
 
 
 def _income_on_dashboard(client, fy=2025):
@@ -28,9 +25,29 @@ def _income_on_dashboard(client, fy=2025):
     return float(match.group(1).replace(",", ""))
 
 
+def _session_snapshot(client):
+    with client.session_transaction() as sess:
+        return {
+            "_user_id": sess.get("_user_id"),
+            "practice_return_uid": sess.get("practice_return_uid"),
+            "workspace_email": sess.get("workspace_email"),
+            "workspace_session": sess.get("workspace_session"),
+        }
+
+
 def test_unauthenticated_login_page_has_no_company_switcher(canary_app):
     html = canary_app.test_client().get("/auth/login").get_data(as_text=True)
     assert SWITCHER_MENU_ID not in html
+
+
+def test_unauthenticated_company_switch_post_redirects_login_without_session_user(
+        canary_app):
+    client = canary_app.test_client()
+    r = client.post("/company/switch/99999")
+    assert r.status_code == 302
+    assert "/auth/login" in (r.location or "")
+    with client.session_transaction() as sess:
+        assert sess.get("_user_id") is None
 
 
 def test_single_company_direct_login_shows_only_current(canary_app):
@@ -64,7 +81,7 @@ def test_practice_accountant_sees_two_companies_and_switch_scopes_dashboard(
     ws_a = _mk_workspace(canary_app, "acc-7-alpha", "Alpha Co")
     ws_b = _mk_workspace(canary_app, "acc-7-beta", "Beta Co")
 
-    from models import Account, CompanySettings, Transaction, UploadedFile, db
+    from models import Account, Transaction, UploadedFile, db
 
     with canary_app.app_context():
         bank_a = Account.query.filter_by(user_id=ws_a, link="ca.810.001").first()
@@ -95,7 +112,7 @@ def test_practice_accountant_sees_two_companies_and_switch_scopes_dashboard(
 
     client.post(f"/company/switch/{ws_b}")
     html2 = client.get("/dashboard").get_data(as_text=True)
-    assert "Beta Co (current)" in html2 or ACTIVE_LABEL_ID in html2
+    assert "Beta Co (current)" in html2
     assert _income_on_dashboard(client) == 9000.00
 
     with client.session_transaction() as sess:
@@ -103,7 +120,7 @@ def test_practice_accountant_sees_two_companies_and_switch_scopes_dashboard(
         assert str(ws_b) == sess.get("_user_id")
 
 
-def test_foreign_company_switch_refused_and_session_unchanged(
+def test_foreign_company_absent_from_menu_and_switch_refused(
         canary_app, monkeypatch):
     _enable(monkeypatch)
     acct_id = _mk_accountant(canary_app, firm_ref="acc-7")
@@ -113,10 +130,80 @@ def test_foreign_company_switch_refused_and_session_unchanged(
     _login(client)
     client.post(f"/practice/open/{own_ws}")
 
-    client.post(f"/company/switch/{foreign_ws}")
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert "Foreign Co" not in html
+    assert f'action="/company/switch/{foreign_ws}"' not in html
+
+    before = _session_snapshot(client)
+    r = client.post(f"/company/switch/{foreign_ws}")
+    assert r.status_code == 302
+    assert _session_snapshot(client) == before
+
+
+def test_stale_practice_return_uid_in_foreign_workspace_own_company_only(
+        canary_app, monkeypatch):
+    """Stale return uid must not list another firm's companies or allow switch."""
+    _enable(monkeypatch)
+    acct_id = _mk_accountant(canary_app, firm_ref="acc-7", email="acct@firm.co.za")
+    own_ws = _mk_workspace(canary_app, "acc-7-alpha", "Alpha Co")
+    _mk_workspace(canary_app, "acc-7-beta", "Beta Co")
+    foreign_ws = _mk_workspace(canary_app, "acc-8-9", "Foreign Co")
+
+    from models import User
+
+    with canary_app.app_context():
+        foreign_user = User.query.get(foreign_ws)
+        foreign_email = foreign_user.email
+
+    client = canary_app.test_client()
+    _login(client)
+    client.post(f"/practice/open/{own_ws}")
+    # Leftover practice_return_uid after landing in an unrelated workspace session.
     with client.session_transaction() as sess:
-        assert sess.get("_user_id") == str(own_ws)
-        assert sess.get("practice_return_uid") == acct_id
+        sess["_user_id"] = str(foreign_ws)
+        sess["workspace_session"] = True
+        sess["practice_return_uid"] = acct_id
+        sess["workspace_email"] = foreign_email
+
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert "Alpha Co" not in html
+    assert "Beta Co" not in html
+    assert "Foreign Co" in html
+    assert 'action="/company/switch/' not in html
+
+    target_ws = _mk_workspace(canary_app, "acc-7-gamma", "Gamma Co")
+    before = _session_snapshot(client)
+    r = client.post(f"/company/switch/{target_ws}")
+    assert r.status_code == 302
+    assert _session_snapshot(client) == before
+
+
+def test_deleted_accountant_practice_return_uid_ignored(canary_app, monkeypatch):
+    _enable(monkeypatch)
+    acct_id = _mk_accountant(canary_app, firm_ref="acc-7")
+    ws_a = _mk_workspace(canary_app, "acc-7-alpha", "Alpha Co")
+    ws_b = _mk_workspace(canary_app, "acc-7-beta", "Beta Co")
+
+    from models import User, db
+
+    client = canary_app.test_client()
+    _login(client)
+    client.post(f"/practice/open/{ws_a}")
+
+    with canary_app.app_context():
+        acct = User.query.get(acct_id)
+        acct.is_deleted = True
+        db.session.commit()
+
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert "Beta Co" not in html
+    assert html.count("(current)") == 1
+    assert 'action="/company/switch/' not in html
+
+    before = _session_snapshot(client)
+    r = client.post(f"/company/switch/{ws_b}")
+    assert r.status_code == 302
+    assert _session_snapshot(client) == before
 
 
 def test_club_session_user_without_practice_sees_single_company_only(
@@ -133,6 +220,7 @@ def test_club_session_user_without_practice_sees_single_company_only(
     assert html.count("(current)") == 1
     with client.session_transaction() as sess:
         assert sess.get("club_session") is True
+        assert sess.get("practice_return_uid") is None
 
 
 def test_switched_company_trial_balance_debits_equal_credits(canary_app, monkeypatch):
@@ -157,6 +245,8 @@ def test_switched_company_trial_balance_debits_equal_credits(canary_app, monkeyp
     client = canary_app.test_client()
     _login(client)
     client.post(f"/company/switch/{ws_id}")
+    with client.session_transaction() as sess:
+        assert sess.get("_user_id") == str(ws_id)
     with canary_app.app_context():
         ctx = load_trial_balance(ws_id, as_at=datetime(2026, 2, 28))
     from decimal import Decimal
