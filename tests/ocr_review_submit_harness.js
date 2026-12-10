@@ -2,12 +2,16 @@
 /**
  * Executes the inline submit-guard script from templates/ocr/review.html
  * against a minimal DOM mock (Node stdlib only).
+ *
+ * Submit listeners run only when no field carries custom validity — modelling
+ * native constraint validation before the submit event handler runs.
  */
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const reviewPath = path.join(__dirname, '..', 'templates', 'ocr', 'review.html');
+const reviewPath = process.env.OCR_REVIEW_HTML_PATH
+  || path.join(__dirname, '..', 'templates', 'ocr', 'review.html');
 const html = fs.readFileSync(reviewPath, 'utf8');
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 const script = scripts[scripts.length - 1];
@@ -25,11 +29,15 @@ function makeInput(attrs = {}) {
     className: attrs.className || '',
     _row: null,
     _listeners: {},
+    _validity: '',
     setCustomValidity(msg) {
       this._validity = msg || '';
     },
+    get validityMessage() {
+      return this._validity;
+    },
     reportValidity() {
-      return !this._validity;
+      return this._validity === '';
     },
     addEventListener(type, fn) {
       (this._listeners[type] ||= []).push(fn);
@@ -47,6 +55,10 @@ function makeInput(attrs = {}) {
       return [];
     },
   };
+}
+
+function rowFields(row) {
+  return row.querySelectorAll('.js-row-amount, input[name="description"], input[name="date"]');
 }
 
 function makeRow({ ticked, amount, description, date }) {
@@ -90,6 +102,7 @@ function buildForm(rows) {
   });
   return {
     id: 'ocr-review-form',
+    _rows: rows,
     _listeners: {},
     addEventListener(type, fn) {
       (this._listeners[type] ||= []).push(fn);
@@ -103,10 +116,30 @@ function buildForm(rows) {
       }
       return [];
     },
+    fieldsWithCustomValidity() {
+      const bad = [];
+      rows.forEach((row) => {
+        rowFields(row).forEach((el) => {
+          if (el._validity) bad.push(el);
+        });
+      });
+      return bad;
+    },
     dispatchSubmit() {
+      const blocked = this.fieldsWithCustomValidity();
+      if (blocked.length) {
+        return {
+          type: 'submit',
+          defaultPrevented: false,
+          nativeValidationBlocked: true,
+          listenersRan: false,
+        };
+      }
       const event = {
         type: 'submit',
         defaultPrevented: false,
+        nativeValidationBlocked: false,
+        listenersRan: true,
         preventDefault() {
           this.defaultPrevented = true;
         },
@@ -132,14 +165,28 @@ function loadScriptOnForm(form) {
 
 function assertSubmitBlocked(form, label) {
   const ev = form.dispatchSubmit();
-  if (!ev.defaultPrevented) {
+  if (ev.nativeValidationBlocked) {
+    return;
+  }
+  if (!ev.listenersRan || !ev.defaultPrevented) {
     console.error(`Expected submit blocked: ${label}`);
     process.exit(1);
   }
 }
 
 function assertSubmitAllowed(form, label) {
+  const invalid = form.fieldsWithCustomValidity();
+  if (invalid.length) {
+    console.error(
+      `Expected no custom validity before submit (${label}); still: ${invalid[0]._validity}`,
+    );
+    process.exit(1);
+  }
   const ev = form.dispatchSubmit();
+  if (ev.nativeValidationBlocked) {
+    console.error(`Native validation blocked submit unexpectedly: ${label}`);
+    process.exit(1);
+  }
   if (ev.defaultPrevented) {
     console.error(`Expected submit allowed: ${label}`);
     process.exit(1);

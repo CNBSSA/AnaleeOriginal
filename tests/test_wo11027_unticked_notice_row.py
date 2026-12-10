@@ -7,6 +7,7 @@ notice row had a blank amount (HTML5 constraint validation before POST).
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -128,8 +129,12 @@ def test_review_amount_not_unconditionally_required_on_notice_row(canary_app):
 
 def test_review_submit_script_node_harness_executes_actual_script():
     """Runs templates/ocr/review.html script in Node (stdlib only)."""
+    node_bin = shutil.which('node')
+    assert node_bin, (
+        'node executable is required for OCR review submit harness tests'
+    )
     result = subprocess.run(
-        ['node', str(HARNESS_JS)],
+        [node_bin, str(HARNESS_JS)],
         cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         text=True,
