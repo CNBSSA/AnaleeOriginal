@@ -53,4 +53,4 @@ def test_alembic_version_is_at_head():
     engine = create_engine(_postgres_url())
     with engine.connect() as conn:
         version = conn.execute(text('SELECT version_num FROM alembic_version')).scalar()
-    assert version == 'd5e1f7a9c2b4', f'expected migration head d5e1f7a9c2b4, got {version}'
+    assert version == 'a1b2c3d4e5f6', f'expected migration head a1b2c3d4e5f6, got {version}'

@@ -182,28 +182,25 @@ def test_financial_position_reports_both_sides(books):
 
     assert _money(body, 'Bank Cheque Account 1') == 25000.00, \
         'assets were always empty — "Assets" is the category, not "Current Asset"'
-    assert _money(body, 'Trade Payables') == 9000.00, \
-        'liabilities were always empty'
+    assert _money(body, 'Trade Payables') == -9000.00, (
+        'a TB debit on payables is contra — must not read as a positive liability')
     # Work #11025: R25,000 receipt still filed to the bank (uncategorised). TB
     # double-entry shows a matching credit suspense liability; Financial Position
     # must agree with the trial balance, not hide that open item.
     assert _money(body, 'Suspense Account') == 25000.00
     assert _money(body, 'Total Assets') == 25000.00
-    assert _money(body, 'Total Liabilities') == 34000.00
+    assert _money(body, 'Total Liabilities') == 16000.00
 
 
-@pytest.mark.skip(
-    reason=(
-        'Pins Net Assets -9000.00, which disagrees with the trial balance for '
-        'two named causes: Work #11277 (bank row missing from Financial '
-        'Position) and Work #11282 (debit balance on a liability account '
-        'flipped to a positive liability).'
-    ),
-)
-def test_financial_position_net_assets_known_wrong_vs_trial_balance(books):
+def test_financial_position_net_assets_match_trial_balance_story(books):
+    """Net assets = total assets − total liabilities (same as the page footer).
+
+    With #11277/#11282 on develop: bank R25,000; payables contra −R9,000; open
+    suspense liability R25,000 → liabilities R16,000 and net assets R9,000.
+    """
     app, client = books
     body = _page(client, '/financial-position?financial_year=2025', 'Total Assets')
-    assert _money(body, 'Net Assets') == -9000.00
+    assert _money(body, 'Net Assets') == 9000.00
 
 
 def test_financial_position_excludes_income_statement_accounts(books):

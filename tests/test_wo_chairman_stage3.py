@@ -107,8 +107,9 @@ def test_duplicate_csv_upload_warns_and_aborts(canary_app):
         content_type='multipart/form-data',
         headers={'X-Requested-With': 'XMLHttpRequest'},
     )
+    assert r2.status_code == 409
     body = r2.get_json()
-    assert body.get('duplicate_warning') or body.get('requires_confirmation'), body
+    assert body.get('duplicate_refused') is True, body
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=uid).count() == count_after_first
 
@@ -377,7 +378,7 @@ def test_chat_prompt_has_two_labeled_blocks(canary_app):
 
     generate_ai_response(_Client(), 'Summary?', ctx)
     prompt = seen['prompt']
-    assert 'Trial balance (ledger view)' in prompt
+    assert 'Dashboard totals' in prompt
     assert 'Bank activity (FY)' in prompt
 
 

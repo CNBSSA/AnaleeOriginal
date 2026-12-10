@@ -36,6 +36,9 @@ class User(UserMixin, db.Model):
     # existing 'active' rows are grandfathered (no data migration — this is a
     # Python-side ORM default applied only on new inserts).
     subscription_status = Column(String(20), default='login_only')
+    # Work #11287 — opt-in only: import auto-process runs when this is True AND
+    # the operator ceiling ANALEE_AUTOPROCESS_ON_IMPORT allows it.
+    autoprocess_on_import = Column(Boolean, default=False, nullable=True)
 
     # Define relationships with explicit back_populates
     financial_goals = relationship('FinancialGoal', back_populates='user', cascade='all, delete-orphan')

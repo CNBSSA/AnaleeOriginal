@@ -17,32 +17,33 @@ from services.analyze_processing import (
     provenance_summary,
     transaction_needs_processing,
 )
-from services.tb_workspace_metrics import trial_balance_metrics_for_fy
-from services.workspace_fy import current_financial_year_period, default_fy_start_year
+from services.dashboard_fy_snapshot import dashboard_fy_snapshot
+from services.deposit_reconciliation import deposit_buckets_from_transactions
+from services.workspace_fy import bounds_for_fy_start, default_fy_start_year
 
 # Keep prompts bounded; the cap is stated in the assistant prompt.
 STATEMENT_LINE_CAP = 150
 BALANCE_LINE_CAP = 40
 
 
-def _period_for(user_id: int):
+def _period_for(user_id: int, financial_year: Optional[int] = None):
     settings = CompanySettings.query.filter_by(user_id=user_id).first()
-    if settings is not None:
-        try:
-            start_date, end_exclusive, end_inclusive, start_year = (
-                current_financial_year_period(user_id, settings))
-            return (
-                start_date,
-                end_exclusive,
-                end_inclusive,
-                start_year,
-                'financial year',
-                settings,
-            )
-        except Exception:
-            pass
+    snap = dashboard_fy_snapshot(user_id, financial_year=financial_year)
+    if settings is not None and snap.get('selected_fy') is not None:
+        bounds = bounds_for_fy_start(settings, snap['selected_fy'])
+        return (
+            bounds['start'],
+            bounds['end_exclusive'],
+            bounds['end_inclusive'],
+            snap['selected_fy'],
+            snap['financial_year_label'],
+            settings,
+            snap,
+        )
     end = datetime.now()
-    return end - timedelta(days=365), end, end, None, 'last 12 months', settings
+    return (
+        end - timedelta(days=365), end, end, None, 'last 12 months', settings, snap,
+    )
 
 
 def resolve_statement_file(user_id: int, file_id: Optional[int] = None) -> Optional[UploadedFile]:
@@ -125,19 +126,25 @@ def _trial_balance_snapshot(user_id: int, end_inclusive: datetime, settings) -> 
     ]
 
 
-def build_chat_context(user_id: int, file_id: Optional[int] = None) -> Dict:
+def build_chat_context(
+    user_id: int,
+    file_id: Optional[int] = None,
+    financial_year: Optional[int] = None,
+) -> Dict:
     """Workspace FY totals, trial-balance balances, and the current statement."""
-    start_date, end_exclusive, end_inclusive, fy_start, period_label, settings = _period_for(
-        user_id)
+    (
+        start_date,
+        end_exclusive,
+        end_inclusive,
+        fy_start,
+        period_label,
+        settings,
+        dash,
+    ) = _period_for(user_id, financial_year=financial_year)
 
     if fy_start is None and settings is not None:
         fy_start = default_fy_start_year(user_id, settings)
-
-    tb_metrics = trial_balance_metrics_for_fy(user_id, settings, fy_start) if fy_start else {
-        'total_income': 0.0,
-        'total_expenses': 0.0,
-        'net': 0.0,
-    }
+        dash = dashboard_fy_snapshot(user_id, financial_year=fy_start)
 
     fy_transactions = Transaction.query.filter(
         Transaction.user_id == user_id,
@@ -147,6 +154,8 @@ def build_chat_context(user_id: int, file_id: Optional[int] = None) -> Dict:
     bank_income = sum(t.amount for t in fy_transactions if t.amount > 0)
     bank_expenses = abs(sum(t.amount for t in fy_transactions if t.amount < 0))
     bank_net = bank_income - bank_expenses
+    deposit_buckets = deposit_buckets_from_transactions(fy_transactions)
+    bank_deposits_not_on_income = deposit_buckets['deposits_still_on_bank_account']
 
     by_account: Dict[str, Dict] = {}
     uncategorised = 0
@@ -203,12 +212,25 @@ def build_chat_context(user_id: int, file_id: Optional[int] = None) -> Dict:
         'period_label': period_label,
         'period_start': start_date.strftime('%Y-%m-%d'),
         'period_end': end_inclusive.strftime('%Y-%m-%d'),
-        'ledger_income': float(tb_metrics['total_income']),
-        'ledger_expenses': float(tb_metrics['total_expenses']),
-        'ledger_net': float(tb_metrics['net']),
+        'selected_fy': dash.get('selected_fy'),
+        'dashboard_total_income': dash.get('total_income', 0.0),
+        'dashboard_total_expenses': dash.get('total_expenses', 0.0),
+        'dashboard_net': dash.get('net', 0.0),
+        'dashboard_transaction_count': dash.get('transaction_count', 0),
+        'ledger_income': float(dash.get('total_income', 0.0)),
+        'ledger_expenses': float(dash.get('total_expenses', 0.0)),
+        'ledger_net': float(dash.get('net', 0.0)),
         'income': float(bank_income),
         'expenses': float(bank_expenses),
         'balance': float(bank_net),
+        'bank_money_in': float(bank_income),
+        'bank_money_out': float(bank_expenses),
+        'bank_deposits_not_on_income_accounts': float(bank_deposits_not_on_income),
+        'bank_deposits_to_income_accounts': deposit_buckets[
+            'deposits_categorised_to_income'],
+        'bank_deposits_to_non_bank_asset_or_loan': deposit_buckets[
+            'deposits_categorised_to_non_bank_asset_or_loan'],
+        'deposit_buckets': deposit_buckets,
         'account_totals': account_totals,
         'account_balances': account_balances,
         'balance_accounts_shown': len(account_balances),

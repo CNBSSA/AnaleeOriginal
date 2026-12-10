@@ -134,7 +134,70 @@ def _account_totals(account_ids, end_date, start_date=None):
         account_id: (total or 0, count)
         for account_id, total, count in query.group_by(Transaction.account_id).all()
     }
+
+
+def build_financial_position_accounts(
+    user_id: int,
+    accounts,
+    to_date,
+    *,
+    tb_amounts_by_link: dict | None = None,
+    tb_bank_balances_by_link: dict | None = None,
+):
+    """Build asset/liability rows for the statement of financial position.
+
+    Balances follow the trial balance's signed convention (positive = debit,
+    negative = credit). Liability rows are negated for presentation so normal
+    issuer-credit balances stay positive; a debit on a liability or credit on an
+    asset shows as a negative contra amount. Single-legged movement sums are
+    only a fallback when no trial-balance figure exists for the link.
+
+    An account is listed when it has movement lines on its own id **or** a
+    trial-balance row (including zero; ``None`` means absent — e.g. a fully
+    categorised bank whose balance lives only on the TB bank leg).
+    """
+    tb_amounts_by_link = tb_amounts_by_link or {}
+    tb_bank_balances_by_link = tb_bank_balances_by_link or {}
+    movements = _account_totals([a.id for a in accounts], to_date)
+
+    asset_accounts = []
+    liability_accounts = []
+    total_assets = 0
+    total_liabilities = 0
+
+    for account in accounts:
+        balance, entries = movements.get(account.id, (0, 0))
+        category = _account_category(account)
+        tb_signed = tb_amounts_by_link.get(account.link)
+        if not entries and tb_signed is None:
+            continue
+
+        if category == ASSET_CATEGORY:
+            if _link_is_bank(account.link):
+                signed = tb_bank_balances_by_link.get(account.link)
+                if signed is None:
+                    signed = tb_signed if tb_signed is not None else balance
+            else:
+                signed = tb_signed if tb_signed is not None else balance
+            asset_accounts.append({'name': account.name, 'balance': signed})
+            total_assets += signed
+        elif category == LIABILITY_CATEGORY:
+            if tb_signed is not None:
+                signed = -tb_signed
+            else:
+                signed = -balance
+            liability_accounts.append({'name': account.name, 'balance': signed})
+            total_liabilities += signed
+
+    return asset_accounts, liability_accounts, total_assets, total_liabilities
+
+
 from .tb_share_tokens import create_share_token, verify_share_token, DEFAULT_MAX_AGE_SECONDS
+from services.company_settings_access import (
+    configuration_redirect,
+    get_company_settings,
+    require_company_settings,
+)
 
 def get_last_day_of_month(year: int, month: int) -> int:
     """
@@ -154,10 +217,13 @@ def cashbook():
     Display bank statement cashbook report with financial year and custom period filtering
     """
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         # Get the earliest and latest transaction dates
         date_range = db.session.query(
@@ -269,10 +335,13 @@ def cashbook():
 def general_ledger():
     """Display general ledger report"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from services.workspace_fy import default_fy_start_year
         from services.tb_workspace_metrics import trial_balance_metrics_for_fy
@@ -348,7 +417,7 @@ def _requested_period(user_id: int | None = None, args=None) -> dict:
             raise BadPeriodError('financial_year must be a four-digit year.')
         if not 1900 <= year <= 2999:
             raise BadPeriodError('financial_year must be a four-digit year.')
-        settings = CompanySettings.query.filter_by(user_id=user_id).first() \
+        settings = get_company_settings(user_id, materialize=False) \
             if user_id is not None else None
         if settings is None:
             # No settings to read the year-end from: keep the old keyword so the
@@ -383,7 +452,7 @@ def _period_options(user_id: int, selected_end: datetime, *, back: int = 5) -> l
     Labels come from ``get_financial_year`` itself so they can never describe a
     range the report would not actually return.
     """
-    settings = CompanySettings.query.filter_by(user_id=user_id).first()
+    settings = get_company_settings(user_id, materialize=False)
     if settings is None:
         return []
     fy_end = int(settings.financial_year_end or 12)
@@ -408,6 +477,7 @@ def _period_options(user_id: int, selected_end: datetime, *, back: int = 5) -> l
 def trial_balance():
     """Display trial balance report"""
     try:
+        require_company_settings(current_user.id)
         ctx = load_trial_balance(current_user.id, **_requested_period(current_user.id))
         # QA register #9: the template used to re-derive each row by summing
         # `account.transactions` — the whole ORM relationship, with no period bound
@@ -438,9 +508,12 @@ def trial_balance():
     except BadPeriodError as exc:
         flash(str(exc))
         return redirect(url_for('reports.trial_balance'))
-    except ValueError:
-        flash('Please configure company settings first.')
-        return redirect(url_for('main.company_settings'))
+    except ValueError as exc:
+        bounced = configuration_redirect(exc)
+        if bounced:
+            return bounced
+        flash(str(exc))
+        return redirect(url_for('reports.trial_balance'))
     except Exception as e:
         logger.error(f"Error generating trial balance: {str(e)}, Stack trace: {str(e.__traceback__)}")
         flash('The trial balance could not be prepared just now. Please try again.', 'error')
@@ -471,10 +544,13 @@ def trial_balance_request_approval():
 def trial_balance_export():
     """Download trial balance as BooksXperts-compatible Excel."""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         ctx = load_trial_balance(current_user.id, **_requested_period(current_user.id))
         if not ctx.rows:
@@ -495,6 +571,12 @@ def trial_balance_export():
     except BadPeriodError as exc:
         flash(str(exc))
         return redirect(url_for('reports.trial_balance'))
+    except ValueError as exc:
+        bounced = configuration_redirect(exc)
+        if bounced:
+            return bounced
+        flash(str(exc))
+        return redirect(url_for('reports.trial_balance'))
     except Exception as e:
         logger.error(f"Error exporting trial balance: {str(e)}, Stack trace: {str(e.__traceback__)}")
         flash('Could not export trial balance. Please try again.')
@@ -507,9 +589,7 @@ def _trial_balance_payload_for_user(user_id: int, *, for_transmission: bool = Tr
     figures to another product) an administrator's approval of these exact
     figures is required — ``ApprovalRequired`` is a ValueError, so callers'
     existing 400 handling applies."""
-    company_settings = CompanySettings.query.filter_by(user_id=user_id).first()
-    if not company_settings:
-        raise ValueError('Company settings are not configured.')
+    company_settings = require_company_settings(user_id)
     ctx = load_trial_balance(user_id, **period)
     if not ctx.rows:
         raise ValueError('No trial balance amounts for this period.')
@@ -605,10 +685,13 @@ def trial_balance_shared(token):
 def financial_position():
     """Display statement of financial position"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         # Get the earliest and latest transaction dates
         date_range = db.session.query(
@@ -671,7 +754,6 @@ def financial_position():
             display_end = fy_bounds['end_inclusive'].date()
 
         from services.tb_workspace_metrics import trial_balance_metrics_for_fy
-        tb_bank_balances = {}
         tb_suspense_liability = 0.0
         tb_suspense_asset = 0.0
         tb_suspense_name = SUSPENSE_NAME
@@ -679,54 +761,39 @@ def financial_position():
             tb_metrics = trial_balance_metrics_for_fy(
                 current_user.id, company_settings, selected_fy,
             )
-            tb_bank_balances = tb_metrics.get('bank_balances_by_link', {})
             tb_suspense_liability = tb_metrics.get('suspense_liability', 0.0)
             tb_suspense_asset = tb_metrics.get('suspense_asset', 0.0)
             tb_suspense_name = tb_metrics.get('suspense_name', SUSPENSE_NAME)
 
-        # Get accounts with their transactions for the period
         accounts = Account.query.filter_by(user_id=current_user.id).all()
+        fp_accounts = accounts
+        if selected_fy is not None:
+            # FY view: TB open-suspense rows below replace the ca.900.000 GL line.
+            fp_accounts = [a for a in accounts if a.link != SUSPENSE_LINK]
 
-        # Initialize asset and liability accounts with balances
-        asset_accounts = []
-        liability_accounts = []
-        total_assets = 0
-        total_liabilities = 0
+        tb_amounts_by_link = {}
+        tb_bank_balances_by_link = {}
+        try:
+            ctx = load_trial_balance(current_user.id, as_at=display_end)
+            for row in ctx.rows:
+                tb_amounts_by_link[row.link] = float(row.amount)
+            accounts_by_link = {a.link: a for a in fp_accounts}
+            for link, amount in tb_amounts_by_link.items():
+                acct = accounts_by_link.get(link)
+                if acct is not None and _account_category(acct) == ASSET_CATEGORY \
+                        and _link_is_bank(link):
+                    tb_bank_balances_by_link[link] = amount
+        except ValueError:
+            pass
 
-        # Cumulative to the period end — a bank balance carries forward.
-        movements = _account_totals([a.id for a in accounts], to_date)
-
-        for account in accounts:
-            if account.link == SUSPENSE_LINK and selected_fy is not None:
-                # FY view: TB suspense row below replaces GL (no duplicate).
-                # Custom period: keep the real ca.900.000 GL row; TB open
-                # (uncategorised) suspense is not computed for custom ranges.
-                continue
-
-            balance, entries = movements.get(account.id, (0, 0))
-            if not entries:
-                # Nothing has ever happened on this account, so it has no
-                # balance to state. Listing every untouched line of a ~1 000
-                # account chart would bury the figures that do exist.
-                continue
-
-            # Single-legged rows carry the bank's own sign (money in positive),
-            # so an asset balance is positive and a liability balance negative.
-            # Each total is the sum of the rows actually DISPLAYED: the old code
-            # showed abs(balance) but added only the conventionally-signed ones,
-            # so a row could appear on the page and be missing from its total.
-            if _account_category(account) == ASSET_CATEGORY:
-                if _link_is_bank(account.link):
-                    balance = tb_bank_balances.get(account.link, balance)
-                asset_accounts.append({'name': account.name, 'balance': balance})
-                total_assets += balance
-            elif _account_category(account) == LIABILITY_CATEGORY:
-                # Show what is owed as a positive figure.
-                liability_accounts.append({'name': account.name, 'balance': -balance})
-                total_liabilities += -balance
-            # Equity accounts are deliberately NOT listed: this template states
-            # assets, liabilities and net assets, and has no equity section.
-            # Adding one is a new feature, not part of the #15 correction.
+        asset_accounts, liability_accounts, total_assets, total_liabilities = (
+            build_financial_position_accounts(
+                current_user.id,
+                fp_accounts,
+                to_date,
+                tb_amounts_by_link=tb_amounts_by_link,
+                tb_bank_balances_by_link=tb_bank_balances_by_link,
+            ))
 
         if tb_suspense_asset:
             asset_accounts.append(
@@ -759,10 +826,13 @@ def financial_position():
 def income_statement():
     """Display income statement"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         # Get the earliest and latest transaction dates
         date_range = db.session.query(

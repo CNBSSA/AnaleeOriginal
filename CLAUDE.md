@@ -803,6 +803,91 @@ Tests: `tests/test_wo33_direction_guard.py` (12; 3 fail without the guard).
 
 **THE ENGINE IS RE-FROZEN.**
 
+### Scoped re-open + re-freeze record (Keith for the Chairman, 2026-12-06) — AN EMPTY EXPLANATION (Work #11038)
+
+Keith Modise, General Manager, carrying the Chairman's authority (work-orders
+#595, comment 7457406673): *"Re-open the Analyze Data work loop's explanation
+save for Work #11038 only (empty explanation stored as '' not NULL), then
+re-freeze."*
+
+**The defect.** Clearing a line's explanation in the Analyze Data work loop set
+`explanation_source = None`. The column is `nullable=False, default=''`
+(`models.py:224`), so the commit raised `NOT NULL constraint failed` and the
+save answered 500.
+
+**What changed (the scope):** one line in `routes.py`
+`_save_accountant_explanation`: an empty explanation now stores
+`explanation_source = ''`. That function is the save path of the work loop
+(`save_transaction`, `update_explanation`), which is why the change needed a
+named re-open even though the machine lock does not cover it.
+
+**Untouched:** every engine service (`analyze_processing`, `bulk_suggestions`,
+`history_matching`, `auto_process`, `accountant_fanout`, `predictive_features`,
+`ai_utils`), the chart and TB core. `protected_assets.py --check` is clean, and
+no re-lock was needed. Tests: `tests/test_wo11038_empty_explanation_save.py`
+(2; both fail with `assert 500 == 200` on the previous code). Merged as
+AnaleeOriginal#163 (`26648be7`) on Ezra's Gate 2 (7457286117).
+
+**THE ENGINE IS RE-FROZEN.**
+
+### Scoped re-open + re-freeze record (Festus, 2026-12-06) — THE SIMILARITY TIERS IN HISTORY MATCHING (Work #11289)
+
+Festus, the Chairman, set the design in his own words (recorded on work-orders
+#616): *"There was a percentage of similarities: 75% direct similarities and
+85% semantics similarities."* The same day he assigned the build: *"Can you
+issue Work #11289 to Ezra right now; to make it a priority"*, and, asked what
+he wanted changed, chose **"Ezra builds it now"**. That is the named re-open for
+ONE scope: the history leg of the Analyze Data batch path. It also sets aside,
+for this order only, the 5 Dec arrangement that Cursor builds and Ezra audits;
+the audit of this build is Keith's.
+
+**The gap.** History matching was EXACT after normalisation. A payee worded a
+little differently next month ("Checkers Sandton City" after "Checkers
+Sandton") missed the practice's own precedent and fell through to the paid AI
+leg.
+
+**What changed (the scope):**
+- `services/history_matching.py`. Exact match stays first, unchanged. A row
+  that misses it is tried on two routes:
+  - **Direct, >= 75%**: text similarity of the payee keys
+    (`difflib.SequenceMatcher`, written fresh; nothing is copied from the
+    `randtechusa/AnaleeOriginal` reference). A candidate must also be
+    token-compatible (every word of the shorter key has a close partner in the
+    other), because whole-narration similarity is dominated by bank
+    boilerplate: "card purchase engen sandton" scores above 0.75 against "card
+    purchase checkers sandton" and is a different payee.
+  - **Semantic, >= 85%**: the model's judgement of which known payee an unknown
+    one is. ONE call per batch over the distinct payee keys, cached, never
+    offline guessing. It spends AI credit, so it ships **dark** behind
+    `ANALEE_SEMANTIC_HISTORY` (default off).
+- **The unambiguity guard, both routes.** A similarity match is offered at 0.86
+  (just above the 0.85 auto-apply gate) and never above the matched payee's own
+  confidence. If the candidates point to different accounts, or the matched
+  payee is genuinely split, the row is surfaced at 0.40 and never auto-applied.
+  The work order #33 direction rule applies (money in never lands on an
+  expense account).
+- `services/analyze_processing.py` (`process_transaction_batch` only): calls
+  the semantic route for rows still unmatched, and each result now says which
+  route decided it (`match`: exact, direct or semantic), how alike
+  (`similarity`), and the payee on file (`matched_payee`).
+
+**Untouched:** `bulk_suggestions.py` (its `RowSuggestion`, `_wrong_direction`,
+`_parse_reply` and `_clamp_confidence` are CALLED, not changed),
+`auto_process.py`, `accountant_fanout.py`, `predictive_features.py`,
+`ai_utils.py`, the chart seed, rules and schema, and
+`reports/trial_balance_service.py`. `protected_assets.py --check` is clean, and
+no re-lock is needed (none of the changed files is in the machine lock). No
+schema change, no route, menu, template or button change.
+
+**To do when Work #11287 lands:** the semantic route should also sit behind
+that order's per-user switch, so it never spends without the user asking.
+
+Tests: `tests/test_wo11289_similarity_tiers.py` (19; 15 fail on the previous
+code, the other 4 are "must not match" guards; each safeguard
+is proven by a mutation that makes its test fail).
+
+**THE ENGINE IS RE-FROZEN.**
+
 ---
 
 ## PROTECTED ASSETS — FROZEN (do not touch without Festus's explicit approval)
