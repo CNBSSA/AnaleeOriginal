@@ -1,0 +1,78 @@
+"""Work #11031 — Financial Insights summary figures must match ledger breakdown."""
+from __future__ import annotations
+
+import re
+
+from ai_insights import FinancialInsightsGenerator
+
+
+def _parse_summary_line(summary: str, label: str) -> float | None:
+    match = re.search(
+        rf'{re.escape(label)}:\s*R([\d,]+\.\d{{2}})',
+        summary,
+    )
+    if not match:
+        return None
+    return float(match.group(1).replace(',', ''))
+
+
+def _category_total(summary: str, category: str) -> float | None:
+    match = re.search(
+        rf'- {re.escape(category)}:\s*R([\d,]+\.\d{{2}})',
+        summary,
+    )
+    if not match:
+        return None
+    return float(match.group(1).replace(',', ''))
+
+
+def test_insights_header_income_excludes_uncoded_bank_receipts():
+    """Chairman specimen: R87,600 income + R15,000 still on bank (Assets)."""
+    rows = [
+        {
+            'date': '2025-05-01',
+            'description': 'Coded sales',
+            'amount': 87600.0,
+            'category': 'Income',
+            'account_name': 'Sales',
+        },
+        {
+            'date': '2025-06-01',
+            'description': 'Uncoded deposit',
+            'amount': 15000.0,
+            'category': 'Assets',
+            'account_name': 'Bank Cheque Account 1',
+        },
+    ]
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+
+    assert _parse_summary_line(summary, 'Total Income') == 87600.0
+    assert _parse_summary_line(summary, 'Total Income') != 102600.0
+    assert _category_total(summary, 'Income') == 87600.0
+    assert _category_total(summary, 'Assets') == 15000.0
+    assert _category_total(summary, 'Income') == _parse_summary_line(summary, 'Total Income')
+
+
+def test_category_breakdown_uses_signed_net_on_income_not_abs():
+    """Prove latent abs() at ai_insights.py:252 — income refund must not inflate breakdown."""
+    rows = [
+        {
+            'date': '2025-04-01',
+            'description': 'Receipt',
+            'amount': 10000.0,
+            'category': 'Income',
+            'account_name': 'Sales',
+        },
+        {
+            'date': '2025-04-02',
+            'description': 'Refund',
+            'amount': -1500.0,
+            'category': 'Income',
+            'account_name': 'Sales',
+        },
+    ]
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+
+    assert _parse_summary_line(summary, 'Total Income') == 8500.0
+    assert _category_total(summary, 'Income') == 8500.0, (
+        'abs() on each line would show R11,500.00 in the Income breakdown')

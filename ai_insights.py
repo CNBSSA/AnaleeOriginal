@@ -238,18 +238,38 @@ class FinancialInsightsGenerator:
         statement_block = format_statement_analysis_for_prompt(
             analyze_statement_transactions(transactions))
 
-        total_income = sum(t['amount'] for t in transactions if t['amount'] > 0)
-        total_expenses = sum(abs(t['amount']) for t in transactions if t['amount'] < 0)
+        income_category = 'Income'
+        expense_category = 'Expenses'
+
+        def _category_name(raw: object) -> str:
+            return str(raw or 'Uncategorized').strip() or 'Uncategorized'
+
+        total_income = sum(
+            float(t['amount']) for t in transactions
+            if _category_name(t.get('category')) == income_category
+        )
+        total_expenses = sum(
+            -float(t['amount']) for t in transactions
+            if _category_name(t.get('category')) == expense_category
+            and float(t['amount']) < 0
+        )
         transaction_count = len(transactions)
 
-        # Ledger category breakdown (may still be mostly bank accounts until coded)
+        # Ledger category breakdown — same rules as the header totals above.
         categories = {}
         for t in transactions:
-            category = t.get('category', 'Uncategorized')
+            category = _category_name(t.get('category'))
+            amount = float(t['amount'])
             if category not in categories:
-                categories[category] = {'count': 0, 'total': 0}
+                categories[category] = {'count': 0, 'total': 0.0}
             categories[category]['count'] += 1
-            categories[category]['total'] += abs(t['amount'])
+            if category == income_category:
+                categories[category]['total'] += amount
+            elif category == expense_category:
+                if amount < 0:
+                    categories[category]['total'] += -amount
+            else:
+                categories[category]['total'] += abs(amount)
 
         summary = (
             f"Financial Summary:\n"
