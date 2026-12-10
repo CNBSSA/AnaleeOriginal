@@ -244,6 +244,15 @@ def dashboard():
         fy_end_date=fy_end_date,
     )
 
+
+@main.route('/company/switch/<int:target_user_id>', methods=['POST'])
+@login_required
+def company_switch(target_user_id):
+    """Switch company/workspace within existing entitlements only (Work #11006)."""
+    from services.company_switcher import perform_company_switch
+    return perform_company_switch(target_user_id)
+
+
 @main.route('/settings', methods=['GET', 'POST'])
 @login_required
 def settings():
