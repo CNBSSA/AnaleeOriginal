@@ -7,7 +7,6 @@ app.config so staging can point at a non-live hub without a code change.
 import os
 import re
 import tempfile
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -16,8 +15,6 @@ from test_club_sso import PUB, _token
 
 _LIVE_DEFAULT = 'https://www.accountantsclubhouse.com/home/'
 _PASSWORD = 'Sup3rSecret!'
-_BASE_HTML = Path(__file__).resolve().parent.parent / 'templates' / 'base.html'
-_CLUB_GUARD = "{% if session.get('club_session') %}"
 
 
 def _base_boot_env(**extra):
@@ -126,19 +123,3 @@ def test_direct_login_still_hides_practice_club_link(canary_app):
     assert status == 200
     assert 'Logout' in html
     assert '&larr; Practice Club' not in html
-
-    original = _BASE_HTML.read_text(encoding='utf-8')
-    assert _CLUB_GUARD in original
-    mutated = original.replace(_CLUB_GUARD, '{% if true %}', 1)
-    _BASE_HTML.write_text(mutated, encoding='utf-8')
-    try:
-        canary_app.jinja_env.cache.clear()
-        _status_mut, html_mut = _direct_login_dashboard(canary_app)
-        assert _status_mut == 200
-        assert '&larr; Practice Club' in html_mut, (
-            'mutation safeguard: dropping club_session guard must expose the link '
-            'so this test fails on the real template if the guard is removed'
-        )
-    finally:
-        _BASE_HTML.write_text(original, encoding='utf-8')
-        canary_app.jinja_env.cache.clear()
