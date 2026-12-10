@@ -76,3 +76,53 @@ def test_category_breakdown_uses_signed_net_on_income_not_abs():
     assert _parse_summary_line(summary, 'Total Income') == 8500.0
     assert _category_total(summary, 'Income') == 8500.0, (
         'abs() on each line would show R11,500.00 in the Income breakdown')
+
+
+def test_expenses_header_and_breakdown_net_payment_minus_refund():
+    """Paid R1,000 and refunded R400 on Expenses must show R600 (signed net)."""
+    rows = [
+        {
+            'date': '2025-04-10',
+            'description': 'Supplier paid',
+            'amount': -1000.0,
+            'category': 'Expenses',
+            'account_name': 'Rent',
+        },
+        {
+            'date': '2025-04-11',
+            'description': 'Supplier credit',
+            'amount': 400.0,
+            'category': 'Expenses',
+            'account_name': 'Rent',
+        },
+    ]
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+
+    assert _parse_summary_line(summary, 'Total Expenses') == 600.0
+    assert _category_total(summary, 'Expenses') == 600.0
+    assert _category_total(summary, 'Expenses') == _parse_summary_line(
+        summary, 'Total Expenses')
+
+
+def test_income_header_and_breakdown_still_net_receipts_minus_refunds():
+    """Mirror expense test — income direction stays signed net."""
+    rows = [
+        {
+            'date': '2025-04-01',
+            'description': 'Receipt',
+            'amount': 1000.0,
+            'category': 'Income',
+            'account_name': 'Sales',
+        },
+        {
+            'date': '2025-04-02',
+            'description': 'Refund',
+            'amount': -400.0,
+            'category': 'Income',
+            'account_name': 'Sales',
+        },
+    ]
+    summary = FinancialInsightsGenerator()._prepare_transaction_summary(rows)
+
+    assert _parse_summary_line(summary, 'Total Income') == 600.0
+    assert _category_total(summary, 'Income') == 600.0

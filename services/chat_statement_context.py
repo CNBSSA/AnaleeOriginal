@@ -153,6 +153,10 @@ def build_chat_context(
     bank_income = sum(t.amount for t in fy_transactions if t.amount > 0)
     bank_expenses = abs(sum(t.amount for t in fy_transactions if t.amount < 0))
     bank_net = bank_income - bank_expenses
+    bank_deposits_not_on_income = sum(
+        float(t.amount) for t in fy_transactions
+        if t.amount > 0 and not has_real_account_assignment(t)
+    )
 
     by_account: Dict[str, Dict] = {}
     uncategorised = 0
@@ -222,6 +226,7 @@ def build_chat_context(
         'balance': float(bank_net),
         'bank_money_in': float(bank_income),
         'bank_money_out': float(bank_expenses),
+        'bank_deposits_not_on_income_accounts': float(bank_deposits_not_on_income),
         'account_totals': account_totals,
         'account_balances': account_balances,
         'balance_accounts_shown': len(account_balances),

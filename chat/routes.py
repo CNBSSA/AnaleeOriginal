@@ -189,6 +189,7 @@ def get_financial_context(
             'total_transactions': 0,
             'lines_shown': 0,
             'statement': None,
+            'bank_deposits_not_on_income_accounts': 0,
         }
 
 def generate_ai_response(client, message: str, context: Dict) -> str:
@@ -200,6 +201,8 @@ def generate_ai_response(client, message: str, context: Dict) -> str:
         dash_net = context.get('dashboard_net', context.get('ledger_net', 0))
         dash_txn = context.get('dashboard_transaction_count', context.get('total_transactions', 0))
         fy_label = context.get('period_label') or 'financial year'
+        bank_in = context.get('bank_money_in', context.get('income', 0))
+        not_on_income = context.get('bank_deposits_not_on_income_accounts', 0)
 
         prompt = f"""As a financial AI assistant, help the user with their query. Here's the current context:
 
@@ -212,10 +215,17 @@ Dashboard totals (ledger / trial balance — SAME basis as the main dashboard ca
 - Net: R{dash_net:,.2f}
 - Transaction count in this financial year: {dash_txn}
 
+Ledger income vs bank money in (NOT a discrepancy — different scopes):
+- Ledger / categorised income (income accounts, dashboard basis): R{dash_income:,.2f}
+- Bank money in (all FY deposit lines on statements): R{bank_in:,.2f}
+- Deposits not yet on income accounts (still on the bank account): R{not_on_income:,.2f}
+- Bank money in = categorised income deposits + deposits still on the bank account
+  (R{dash_income:,.2f} + R{not_on_income:,.2f} = R{bank_in:,.2f} when deposits are either income-coded or bank-stamped).
+
 When the user asks for total income, total expenses, how many transactions, or net profit for the company or financial year, answer ONLY from the Dashboard totals above — not from bank activity below.
 
 Bank activity (FY) — sum of bank-signed line amounts in the period (deposits vs payments; differs from dashboard if lines are not yet on income/expense accounts):
-- Money in: R{context.get('bank_money_in', context['income']):,.2f}
+- Money in: R{bank_in:,.2f}
 - Money out: R{context.get('bank_money_out', context['expenses']):,.2f}
 - Net cash movement: R{context['balance']:,.2f}
 - Bank lines in the period: {context['total_transactions']} ({context.get('uncategorised', 0)} not yet categorised on a real account)
@@ -233,7 +243,7 @@ Bank activity (FY) — transactions (newest first{', the latest ' + str(context[
 
 User Query: {message}
 
-Answer from the figures above — especially the current bank statement when the question is about imported lines. Do not call the data dummy or inconsistent; if something is not in the data shown, say so. You cannot change accounts or explanations; only describe what is there."""
+Answer from the figures above — especially the current bank statement when the question is about imported lines. The ledger income and bank money in figures are labelled above and reconcile; never call them inconsistent or contradictory. If something is not in the data shown, say so. You cannot change accounts or explanations; only describe what is there."""
 
         response = client.messages.create(
             model=CLAUDE_MODEL,

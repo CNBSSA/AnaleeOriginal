@@ -251,7 +251,6 @@ class FinancialInsightsGenerator:
         total_expenses = sum(
             -float(t['amount']) for t in transactions
             if _category_name(t.get('category')) == expense_category
-            and float(t['amount']) < 0
         )
         transaction_count = len(transactions)
 
@@ -266,8 +265,7 @@ class FinancialInsightsGenerator:
             if category == income_category:
                 categories[category]['total'] += amount
             elif category == expense_category:
-                if amount < 0:
-                    categories[category]['total'] += -amount
+                categories[category]['total'] += -amount
             else:
                 categories[category]['total'] += abs(amount)
 

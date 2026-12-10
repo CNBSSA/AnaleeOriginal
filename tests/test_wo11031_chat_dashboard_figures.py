@@ -93,6 +93,78 @@ def test_chat_context_dashboard_total_income_matches_dashboard_page(canary_app):
     assert ctx['dashboard_transaction_count'] == dash['transaction_count']
 
 
+def _seed_bridge_specimen(canary_app, email='bridge11031@test.com', username='bridge11031'):
+    """R10,000 ledger income + R15,000 bank-stamped deposit => R25,000 bank money in."""
+    from models import db, User, CompanySettings, Account, Transaction, UploadedFile
+
+    with canary_app.app_context():
+        user = User(username=username, email=email, subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(
+            user_id=user.id, company_name='Bridge Co', financial_year_end=2))
+        bank = Account(
+            link='ca.810.032', name='Bank', category='Assets',
+            user_id=user.id, is_active=True)
+        sales = Account(
+            link='i.100.032', name='Sales', category='Income',
+            user_id=user.id, is_active=True)
+        db.session.add_all([bank, sales])
+        db.session.commit()
+        stmt = UploadedFile(filename='bridge.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(stmt)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 5, 1), description='Coded sale',
+            amount=10000.0, user_id=user.id, account_id=sales.id, file_id=stmt.id,
+            explanation='Revenue'))
+        db.session.add(Transaction(
+            date=datetime(2025, 6, 1), description='Uncoded deposit',
+            amount=15000.0, user_id=user.id, account_id=bank.id, file_id=stmt.id))
+        db.session.commit()
+        uid = user.id
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': email, 'password': PASSWORD})
+    return client, uid
+
+
+def test_chat_prompt_bridges_ledger_income_to_bank_money_in(canary_app):
+    from chat.routes import generate_ai_response, get_financial_context
+    from services.dashboard_fy_snapshot import dashboard_fy_snapshot
+
+    _client, uid = _seed_bridge_specimen(canary_app)
+    with canary_app.app_context():
+        dash = dashboard_fy_snapshot(uid, financial_year=2025)
+        ctx = get_financial_context(uid, financial_year=2025)
+
+    assert dash['total_income'] == 10000.0
+    assert ctx['bank_money_in'] == 25000.0
+    assert ctx['bank_deposits_not_on_income_accounts'] == 15000.0
+
+    seen = {}
+
+    class _Client:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen['prompt'] = kw['messages'][0]['content']
+                class R:
+                    content = [type('T', (), {'text': 'ok'})()]
+                return R()
+
+    generate_ai_response(_Client(), 'Why is income different?', ctx)
+    prompt = seen['prompt']
+    assert 'Ledger income vs bank money in' in prompt
+    assert 'NOT a discrepancy' in prompt
+    assert 'Total Income: R10,000.00' in prompt
+    assert 'Money in: R25,000.00' in prompt
+    assert 'R15,000.00' in prompt
+    assert 'still on the bank account' in prompt
+    assert 'R10,000.00 + R15,000.00 = R25,000.00' in prompt
+    assert 'never call them inconsistent' in prompt.lower()
+
+
 def test_chat_prompt_pins_dashboard_totals_for_income_questions(canary_app):
     from chat.routes import generate_ai_response, get_financial_context
 
