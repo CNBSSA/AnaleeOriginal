@@ -244,6 +244,48 @@ def dashboard():
         fy_end_date=fy_end_date,
     )
 
+@main.route('/profile', methods=['GET', 'POST'])
+@login_required
+def user_profile():
+    """Own-profile preferences and read-only identity (Work #11018)."""
+    from forms.profile import UserProfileForm
+    from services.user_profile import (
+        apply_profile_preferences,
+        identity_fields_unchanged,
+        profile_display,
+    )
+
+    user = db.session.get(User, current_user.id)
+    if user is None or user.is_deleted:
+        flash('Profile is not available for this session.', 'error')
+        return redirect(url_for('main.dashboard'))
+
+    form = UserProfileForm()
+    if request.method == 'POST':
+        if not identity_fields_unchanged(user, request.form):
+            flash(
+                'Account identity and status cannot be changed on this page.',
+                'error',
+            )
+            return redirect(url_for('main.user_profile'))
+        if form.validate_on_submit():
+            apply_profile_preferences(
+                autoprocess_on_import=bool(form.autoprocess_on_import.data),
+            )
+            flash('Profile updated.', 'success')
+            return redirect(url_for('main.user_profile'))
+        flash('Nothing was saved. Please try again.', 'error')
+
+    form.autoprocess_on_import.data = bool(user.autoprocess_on_import)
+    prof = profile_display(user)
+    return render_template(
+        'profile.html',
+        form=form,
+        profile=prof,
+        show_password_reset_link=not prof['is_workspace_identity'],
+    )
+
+
 @main.route('/settings', methods=['GET', 'POST'])
 @login_required
 def settings():
