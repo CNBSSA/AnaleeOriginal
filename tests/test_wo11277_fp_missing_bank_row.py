@@ -8,12 +8,33 @@ is the same before and after the #11282 extract.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 
 from models import Account, CompanySettings, Transaction, UploadedFile, User, db
 from reports.routes import build_financial_position_accounts
 from reports.trial_balance_service import load_trial_balance
+
+ROUTE_EMAIL = 'fp77route@example.com'
+ROUTE_PASSWORD = 'Sup3rSecret!'
+
+
+def _page(client, url, heading):
+    resp = client.get(url)
+    assert resp.status_code == 200, f'{url} did not render ({resp.status_code})'
+    body = resp.get_data(as_text=True)
+    assert heading in body, f'{url} rendered, but not as the expected report'
+    return body
+
+
+def _money(text, label):
+    pattern = (r'<t[dh][^>]*>\s*' + re.escape(label) +
+               r'\s*</t[dh]>\s*<t[dh][^>]*>\s*(-?[\d,]+\.\d{2})\s*</t[dh]>')
+    match = re.search(pattern, text)
+    if not match:
+        return None
+    return float(match.group(1).replace(',', ''))
 
 AS_AT = datetime(2025, 6, 30)
 _seq = iter(range(30_000, 40_000))
@@ -100,7 +121,7 @@ def test_account_with_no_tb_figure_and_no_movements_stays_off(app):
         uid = _uid(app)
         bank = _account(uid, 'ca.810.001', 'Bank Cheque Account 1', 'Assets')
         sales = _account(uid, 'i.100.000', 'Sales', 'Income')
-        dormant = _account(uid, 'e.330.000', 'Cleaning', 'Expenses')
+        dormant = _account(uid, 'ca.300.000', 'Trade Receivables', 'Assets')
         stmt = _statement(uid, bank)
         _line(uid, stmt, sales, 5000.0)
         db.session.commit()
@@ -109,5 +130,52 @@ def test_account_with_no_tb_figure_and_no_movements_stays_off(app):
 
     assets, tb_amounts, _ = _fp_assets(app, uid)
     assert dormant_lines == 0
-    assert 'e.330.000' not in tb_amounts
-    assert 'Cleaning' not in assets
+    assert 'ca.300.000' not in tb_amounts
+    assert 'Trade Receivables' not in assets, (
+        'dormant asset with no TB row must stay off FP; an Expenses specimen '
+        'cannot catch a regression because FP excludes that category')
+
+
+def test_financial_position_route_lists_bank_row_and_total_assets(canary_app):
+    """Fully categorised bank TB balance must appear on the real FP route."""
+    app = canary_app
+    client = app.test_client()
+    client.post('/auth/register', data={
+        'username': 'fp77route',
+        'email': ROUTE_EMAIL,
+        'password': ROUTE_PASSWORD,
+        'confirm_password': ROUTE_PASSWORD,
+    })
+    resp = client.post('/auth/login', data={
+        'email': ROUTE_EMAIL,
+        'password': ROUTE_PASSWORD,
+    })
+    assert '/login' not in (resp.headers.get('Location') or '')
+
+    with app.app_context():
+        user = User.query.filter_by(email=ROUTE_EMAIL).first()
+        settings = CompanySettings.query.filter_by(user_id=user.id).first()
+        if settings is None:
+            settings = CompanySettings(user_id=user.id)
+            db.session.add(settings)
+        settings.company_name = 'FP77 Route Co'
+        settings.financial_year_end = 2
+        db.session.commit()
+
+        uid = user.id
+        bank = _account(uid, 'ca.810.001', 'Bank Cheque Account 1', 'Assets')
+        sales = _account(uid, 'i.100.000', 'Sales', 'Income')
+        stmt = _statement(uid, bank)
+        _line(uid, stmt, sales, 50000.0)
+        db.session.commit()
+        assert Transaction.query.filter_by(
+            user_id=uid, account_id=bank.id).count() == 0
+
+        ctx = load_trial_balance(uid, as_at=datetime(2025, 6, 30))
+        tb_bank = {r.link: r.amount for r in ctx.rows if r.link == 'ca.810.001'}
+        assert tb_bank['ca.810.001'] == Decimal('50000.00')
+
+    body = _page(client, '/financial-position?financial_year=2025', 'Total Assets')
+    assert _money(body, 'Bank Cheque Account 1') == 50000.00, (
+        'route omitted the bank although the trial balance carries R50 000')
+    assert _money(body, 'Total Assets') == 50000.00
