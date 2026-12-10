@@ -12,6 +12,7 @@ from werkzeug.utils import secure_filename
 from sqlalchemy.exc import SQLAlchemyError
 from .models import BankStatementUpload, Transaction, UploadedFile
 from .excel_reader import BankStatementExcelReader
+from .skip_reporting import import_result_summary
 from models import db
 import pandas as pd
 from utils.date_parsing import parse_statement_date_or_raise
@@ -264,14 +265,18 @@ class BankStatementService:
                 )
                 db.session.commit()
 
+                processed = len(transactions)
                 return True, {
                     'success': True,
                     'message': 'File processed successfully',
-                    'transactions_processed': len(transactions),
+                    'transactions_processed': processed,
                     'upload_id': upload.id,
                     'file_id': uploaded_file.id,
                     'rows_skipped': rows_skipped,
                     'processing_notes': processing_notes,
+                    'import_result_summary': import_result_summary(
+                        processed, rows_skipped, processing_notes),
+                    'skipped_rows': list(self.excel_reader.last_rows_skipped),
                 }
 
             except ValueError as e:
