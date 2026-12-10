@@ -22,9 +22,10 @@ LABEL_TOTALS_NO_TRIAL_BALANCE = (
     'balance to be loaded for the selected financial year. They are not '
     'categorised ledger totals in this state.'
 )
-LABEL_ACTIVITY_ALL = (
-    'Transaction Count and Recent Transactions include all statement lines in '
-    'the selected financial year, whether categorised or not.'
+LABEL_ACTIVITY_COUNT_AND_RECENT = (
+    'Transaction Count includes all transactions in the selected financial '
+    'year, whether categorised or not. Recent Transactions shows the latest '
+    '20 of them.'
 )
 
 
@@ -89,7 +90,7 @@ def test_uncategorised_specimen_zero_totals_count_three_labels_explain_basis(can
 
     html = client.get(f'/dashboard?financial_year={FY}').get_data(as_text=True)
     assert LABEL_TOTALS_CATEGORISED in html
-    assert LABEL_ACTIVITY_ALL in html
+    assert LABEL_ACTIVITY_COUNT_AND_RECENT in html
     assert _money_near_card(html, 'Total Income') == '0.00'
     assert _money_near_card(html, 'Total Expenses') == '0.00'
     assert _money_near_card(html, 'Net Position') == '0.00'
@@ -166,7 +167,7 @@ def test_mixed_categorised_and_uncategorised_totals_vs_activity(canary_app):
 
     html = client.get(f'/dashboard?financial_year={FY}').get_data(as_text=True)
     assert LABEL_TOTALS_CATEGORISED in html
-    assert LABEL_ACTIVITY_ALL in html
+    assert LABEL_ACTIVITY_COUNT_AND_RECENT in html
     assert _money_near_card(html, 'Total Income') == '8000.00'
     assert _money_near_card(html, 'Total Expenses') == '0.00'
     assert re.search(r'Transaction Count[\s\S]*?<h2>\s*2\s*</h2>', html)
@@ -204,5 +205,43 @@ def test_dashboard_without_company_settings_uses_honest_zero_wording(canary_app)
     html = client.get(f'/dashboard?financial_year={FY}').get_data(as_text=True)
     assert LABEL_TOTALS_NO_TRIAL_BALANCE in html
     assert LABEL_TOTALS_CATEGORISED not in html
-    assert LABEL_ACTIVITY_ALL in html
+    assert LABEL_ACTIVITY_COUNT_AND_RECENT in html
     assert _money_near_card(html, 'Total Income') == '0.00'
+
+
+def test_recent_transactions_lists_latest_twenty_of_all_fy_transactions(canary_app):
+    """Activity label must not claim the table lists every FY transaction."""
+    email = 'wo11045recent@example.com'
+    client = _login_dashboard(canary_app, email, 'wo11045recent')
+    app = canary_app
+    uid = _ensure_settings(app, email)
+
+    oldest_desc = 'WO11045-OLDEST-FY-TXN'
+    newest_desc = 'WO11045-NEWEST-FY-TXN'
+
+    with app.app_context():
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque Account 1', category='Assets',
+            sub_category='Assets', user_id=uid, is_active=True)
+        db.session.add(bank)
+        db.session.flush()
+        stmt = _bank_stmt(uid, bank)
+        for day in range(1, 22):
+            db.session.add(Transaction(
+                date=datetime(2025, 6, day),
+                description=newest_desc if day == 21 else (
+                    oldest_desc if day == 1 else f'WO11045-mid-{day:02d}'),
+                amount=float(day),
+                user_id=uid,
+                account_id=bank.id,
+                file_id=stmt.id))
+        db.session.commit()
+
+    html = client.get(f'/dashboard?financial_year={FY}').get_data(as_text=True)
+    assert LABEL_ACTIVITY_COUNT_AND_RECENT in html
+    assert re.search(r'Transaction Count[\s\S]*?<h2>\s*21\s*</h2>', html)
+    assert newest_desc in html
+    assert oldest_desc not in html
+    recent_block = html.split('Recent Transactions', 1)[1]
+    tbody = recent_block.split('<tbody>', 1)[1].split('</tbody>', 1)[0]
+    assert tbody.count('<tr>') == 20
