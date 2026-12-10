@@ -199,6 +199,11 @@
 
 {% block scripts %}
 <script>
+function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.content : '';
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     // Toggle recurrence options
     const isRecurringCheckbox = document.getElementById('is_recurring');
@@ -230,7 +235,10 @@ document.addEventListener('DOMContentLoaded', function() {
             fetch(`/goals/${goalId}/update`, {
                 method: 'POST',
                 body: formData,
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': getCsrfToken(),
+                },
             })
             .then(response => response.json())
             .then(data => {

@@ -21,6 +21,18 @@ _CHAT_JSON = {
 }
 
 
+def _enable_csrf(app):
+    app.config["WTF_CSRF_ENABLED"] = True
+
+
+def _csrf_headers(client, app, path="/dashboard"):
+    _enable_csrf(app)
+    html = client.get(path).get_data(as_text=True)
+    match = re.search(r'<meta name="csrf-token" content="([^"]+)"', html)
+    assert match, f"csrf-token meta missing on {path}"
+    return {"X-CSRFToken": match.group(1)}
+
+
 def _assert_json_entitlement_403(resp):
     assert resp.status_code == 403, resp.get_data(as_text=True)[:300]
     body = resp.get_json()
@@ -130,19 +142,97 @@ def test_non_entitled_xhr_bank_upload_second_post_json_403_no_file_added(
         assert UploadedFile.query.filter_by(user_id=uid).count() == 1
 
 
-def test_non_entitled_json_chat_post_403(canary_app, monkeypatch):
+def test_non_entitled_financial_chat_json_only_post_403(canary_app, monkeypatch):
     monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
-    client = canary_app.test_client()
+    app = canary_app
+    client = app.test_client()
     _register_login_only(client, "chat-blocked@example.com")
     import entitlement
 
     monkeypatch.setattr(entitlement, "analee_entitled", lambda _u: False)
+    headers = {
+        "Content-Type": "application/json",
+        **_csrf_headers(client, app),
+    }
     resp = client.post(
         "/chat/send",
         json={"message": "hello"},
-        headers=_CHAT_JSON,
+        headers=headers,
     )
     _assert_json_entitlement_403(resp)
+    assert resp.status_code != 400
+
+
+def test_non_entitled_alerts_json_only_post_403(canary_app, monkeypatch):
+    monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
+    app = canary_app
+    client = app.test_client()
+    _register_login_only(client, "alerts-blocked@example.com")
+    import entitlement
+
+    monkeypatch.setattr(entitlement, "analee_entitled", lambda _u: False)
+    headers = {
+        "Content-Type": "application/json",
+        **_csrf_headers(client, app),
+    }
+    resp = client.post("/alerts/acknowledge/1", headers=headers)
+    _assert_json_entitlement_403(resp)
+    assert resp.status_code != 400
+
+
+def test_non_entitled_goals_formdata_xhr_403_goal_unchanged(canary_app, monkeypatch):
+    monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
+    app = canary_app
+    client = app.test_client()
+    from models import FinancialGoal, User, db
+
+    email = "goals-blocked@example.com"
+    _register_login_only(client, email)
+    import entitlement
+
+    monkeypatch.setattr(entitlement, "analee_entitled", lambda _u: False)
+    with app.app_context():
+        uid = User.query.filter_by(email=email).first().id
+        goal = FinancialGoal(
+            user_id=uid,
+            name="Save",
+            target_amount=1000.0,
+            current_amount=50.0,
+        )
+        db.session.add(goal)
+        db.session.commit()
+        goal_id = goal.id
+
+    headers = {
+        "X-Requested-With": "XMLHttpRequest",
+        **_csrf_headers(client, app, "/goals"),
+    }
+    resp = client.post(
+        f"/goals/{goal_id}/update",
+        data={"current_amount": "500.0"},
+        headers=headers,
+    )
+    _assert_json_entitlement_403(resp)
+    assert resp.status_code != 400
+    with app.app_context():
+        assert FinancialGoal.query.get(goal_id).current_amount == 50.0
+
+
+def test_non_entitled_analyze_client_link_xhr_403_no_url(canary_app, monkeypatch):
+    monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
+    app = canary_app
+    client = app.test_client()
+    _register_login_only(client, "client-link-blocked@example.com")
+    import entitlement
+
+    monkeypatch.setattr(entitlement, "analee_entitled", lambda _u: False)
+    resp = client.get(
+        "/api/analyze/1/client-link",
+        headers=_JSON_HEADERS,
+    )
+    _assert_json_entitlement_403(resp)
+    body = resp.get_json()
+    assert "url" not in (body or {})
 
 
 def test_non_entitled_blocked_get_insights_xhr_403(canary_app, monkeypatch):
@@ -161,17 +251,20 @@ def test_non_entitled_blocked_get_insights_xhr_403(canary_app, monkeypatch):
 
 def test_non_entitled_analyze_save_json_post_403(canary_app, monkeypatch):
     monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
-    client = canary_app.test_client()
+    app = canary_app
+    client = app.test_client()
     _register_login_only(client, "analyze-save@example.com")
     import entitlement
 
     monkeypatch.setattr(entitlement, "analee_entitled", lambda _u: False)
+    headers = {**_CHAT_JSON, **_csrf_headers(client, app)}
     resp = client.post(
         "/analyze/save-transaction/1",
         json={"account_id": 1, "explanation": "x"},
-        headers=_CHAT_JSON,
+        headers=headers,
     )
     _assert_json_entitlement_403(resp)
+    assert resp.status_code != 400
 
 
 def test_non_entitled_navigation_post_still_redirects_html(canary_app, monkeypatch):
@@ -204,23 +297,83 @@ def test_setup_funnel_first_xhr_upload_still_allowed(canary_app, monkeypatch):
     _finish_setup_with_one_upload(canary_app, client, email)
 
 
-def test_entitled_subscriber_json_post_not_entitlement_403(canary_app, monkeypatch):
+def test_entitled_subscriber_chat_json_reaches_route_with_csrf(canary_app, monkeypatch):
     monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
     from models import User, db
 
-    client = canary_app.test_client()
+    app = canary_app
+    client = app.test_client()
     email = "subscriber-json@example.com"
     _register_login_only(client, email)
-    with canary_app.app_context():
+    with app.app_context():
         u = User.query.filter_by(email=email).first()
         u.subscription_status = "active"
         db.session.commit()
+    headers = {
+        "Content-Type": "application/json",
+        **_csrf_headers(client, app),
+    }
     resp = client.post(
         "/chat/send",
         json={"message": "hello"},
-        headers=_CHAT_JSON,
+        headers=headers,
     )
-    assert resp.status_code != 403
+    assert resp.status_code == 200
+    assert resp.get_json().get("success") is True
+    assert resp.status_code != 400
+
+
+def test_entitled_subscriber_goals_update_reaches_route_with_csrf(canary_app, monkeypatch):
+    monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
+    from models import FinancialGoal, User, db
+
+    app = canary_app
+    client = app.test_client()
+    email = "subscriber-goals@example.com"
+    _register_login_only(client, email)
+    with app.app_context():
+        u = User.query.filter_by(email=email).first()
+        u.subscription_status = "active"
+        goal = FinancialGoal(
+            user_id=u.id, name="Grow", target_amount=100.0, current_amount=10.0)
+        db.session.add(goal)
+        db.session.commit()
+        goal_id = goal.id
+
+    headers = {
+        "X-Requested-With": "XMLHttpRequest",
+        **_csrf_headers(client, app, "/goals"),
+    }
+    resp = client.post(
+        f"/goals/{goal_id}/update",
+        data={"current_amount": "25.0"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.get_json().get("success") is True
+
+
+def test_entitled_subscriber_alerts_ack_post_reaches_route_404_json(canary_app, monkeypatch):
+    monkeypatch.setenv("ANALEE_ENTITLEMENT_ENFORCED", "True")
+    from models import User, db
+
+    app = canary_app
+    client = app.test_client()
+    email = "subscriber-alerts@example.com"
+    _register_login_only(client, email)
+    with app.app_context():
+        u = User.query.filter_by(email=email).first()
+        u.subscription_status = "active"
+        db.session.commit()
+
+    headers = {
+        "Content-Type": "application/json",
+        **_csrf_headers(client, app),
+    }
+    resp = client.post("/alerts/acknowledge/999999", headers=headers)
+    assert resp.status_code == 404
+    assert resp.get_json().get("error")
+    assert resp.status_code != 400
 
 
 def test_anonymous_dashboard_still_login_redirect(canary_app, monkeypatch):
@@ -249,11 +402,16 @@ def test_entitlement_read_get_predictions_still_allowed(canary_app, monkeypatch)
     )
 
 
-@pytest.mark.parametrize("header_name", [
-    "templates/analyze.html",
-    "templates/icountant.html",
-    "templates/goals_dashboard.html",
+@pytest.mark.parametrize("header_name,needles", [
+    ("templates/analyze.html", ["X-Requested-With"]),
+    ("templates/icountant.html", ["X-Requested-With"]),
+    ("templates/goals_dashboard.html", ["X-Requested-With", "X-CSRFToken"]),
+    ("templates/financial_chat.html", ["X-CSRFToken", "application/json"]),
+    ("templates/alerts/alert_dashboard.html", ["X-CSRFToken", "application/json"]),
+    ("templates/chat/chat_interface.html", ["X-CSRFToken", "application/json"]),
+    ("templates/bank_statements/upload.html", ["X-Requested-With", "X-CSRFToken"]),
 ])
-def test_affected_templates_fetch_send_xhr_header(header_name):
+def test_affected_templates_fetch_carry_required_headers(header_name, needles):
     text = Path(header_name).read_text(encoding="utf-8")
-    assert "X-Requested-With" in text
+    for needle in needles:
+        assert needle in text, f"{needle} missing in {header_name}"
