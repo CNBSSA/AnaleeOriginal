@@ -169,7 +169,11 @@ def test_foreign_user_id_post_alone_leaves_both_users_fully_unchanged(canary_app
     _login_human(client, email_a)
     client.post(
         PROFILE_URL,
-        data={"user_id": str(uid_b), "submit": "Save profile"},
+        data={
+            "user_id": str(uid_b),
+            "autoprocess_on_import": "y",
+            "submit": "Save profile",
+        },
         follow_redirects=True,
     )
 
@@ -207,7 +211,11 @@ def test_single_identity_field_post_refused_record_unchanged(
     _login_human(client, email)
     client.post(
         PROFILE_URL,
-        data={field: value, "submit": "Save profile"},
+        data={
+            field: value,
+            "autoprocess_on_import": "y",
+            "submit": "Save profile",
+        },
         follow_redirects=True,
     )
     assert _user_snapshot(canary_app, uid) == before
