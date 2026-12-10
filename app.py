@@ -410,7 +410,7 @@ def create_app(env=None):
                 if entitlement.setup_funnel_write_allowed(
                         request.method, endpoint, current_user):
                     return
-                return redirect(url_for("main.entitlement_required"))
+                return entitlement.entitlement_denied_response(request)
 
         # Import and register blueprints within app context
         with app.app_context():

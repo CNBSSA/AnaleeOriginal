@@ -229,7 +229,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
             fetch(`/goals/${goalId}/update`, {
                 method: 'POST',
-                body: formData
+                body: formData,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
             })
             .then(response => response.json())
             .then(data => {

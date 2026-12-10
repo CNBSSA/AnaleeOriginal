@@ -31,6 +31,7 @@ export function showSaveNotice(el, message, ok = false) {
 export async function apiFetch(url, options = {}) {
     const headers = {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
         'X-CSRFToken': getCsrfToken(),
         ...(options.headers || {}),
     };

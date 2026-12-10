@@ -545,7 +545,9 @@
         if (copyBtn) {
             copyBtn.addEventListener('click', () => {
                 const failed = () => alert('The client link could not be created just now. Please try again.');
-                fetch(copyBtn.dataset.url)
+                fetch(copyBtn.dataset.url, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                })
                     .then(r => r.ok ? r.json() : Promise.reject(r))
                     .then(data => {
                         if (!data.url) { failed(); return; }
