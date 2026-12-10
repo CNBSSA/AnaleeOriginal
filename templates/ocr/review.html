@@ -229,6 +229,24 @@
 (function () {
     const form = document.getElementById('ocr-review-form');
     if (!form) return;
+
+    function clearRowValidity(row) {
+        row.querySelectorAll('.js-row-amount, input[name="description"], input[name="date"]').forEach(function (el) {
+            el.setCustomValidity('');
+        });
+    }
+
+    form.querySelectorAll('tbody tr').forEach(function (row) {
+        const include = row.querySelector('input[name="include"]');
+        row.querySelectorAll('.js-row-amount, input[name="description"], input[name="date"]').forEach(function (el) {
+            el.addEventListener('input', function () { el.setCustomValidity(''); });
+            el.addEventListener('change', function () { el.setCustomValidity(''); });
+        });
+        if (include) {
+            include.addEventListener('change', function () { clearRowValidity(row); });
+        }
+    });
+
     form.addEventListener('submit', function (event) {
         const importBoxes = form.querySelectorAll('input[name="include"]');
         if (!importBoxes.length) return;

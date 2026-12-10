@@ -225,14 +225,16 @@ def confirm_receipt():
         listed = ', '.join(str(r) for r in rows[:10])
         return listed + ('…' if len(rows) > 10 else '')
 
+    if blank_amount_included:
+        flash(
+            'Nothing was imported. Enter an amount for each ticked row, or '
+            f'untick row(s): {_rows_phrase(blank_amount_included)}.',
+            'error',
+        )
+        return redirect(url_for('ocr.upload_statement'))
+
     if not parsed_rows:
-        if blank_amount_included:
-            flash(
-                'Nothing was imported. Enter an amount for each ticked row, or '
-                f'untick row(s): {_rows_phrase(blank_amount_included)}.',
-                'error',
-            )
-        elif unreadable_dates:
+        if unreadable_dates:
             flash(
                 'Nothing was imported. The date could not be read on '
                 f'{len(unreadable_dates)} row(s): {_rows_phrase(unreadable_dates)}. '
