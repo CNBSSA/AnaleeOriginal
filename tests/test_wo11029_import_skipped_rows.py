@@ -74,6 +74,42 @@ def test_csv_import_reports_skipped_count_reasons_and_valid_rows(canary_app):
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=uid).count() == 6
 
+    notes_text = ' '.join(body.get('processing_notes') or [])
+    assert 'Row 3 skipped' in notes_text, (
+        'bad-date is sheet row 3 when header is row 1 (not post-header ordinal 2)')
+    assert 'Row 5 skipped' in notes_text, (
+        'blank amount is sheet row 5 (not post-header ordinal 4)')
+
+
+PREAMBLE_CSV = (
+    b'FNB Current Account,123456\n'
+    b'Statement period,April 2025\n'
+    b'Date,Description,Amount\n'
+    b'2025-04-01,OK1,10.00\n'
+    b'bad-date,BAD LINE,20.00\n'
+    b'2025-04-03,OK3,30.00\n'
+)
+
+
+def test_csv_with_preamble_reports_true_sheet_row_on_bad_line(canary_app):
+    """Header on row 3, bad date on row 5 — skip note must say row 5, not 2."""
+    client, _uid, bank_id = _login_client(
+        canary_app, email='wo11029pre@test.com', username='wo11029pre')
+
+    resp = client.post(
+        '/bank-statements/upload',
+        data={'account': str(bank_id), 'file': (io.BytesIO(PREAMBLE_CSV), 'preamble.csv')},
+        content_type='multipart/form-data',
+        headers={'X-Requested-With': 'XMLHttpRequest'},
+    )
+    body = resp.get_json()
+    assert body.get('success') is True, body
+    assert body.get('rows_skipped') == 1, body
+
+    notes_text = ' '.join(body.get('processing_notes') or [])
+    assert 'Row 5 skipped' in notes_text, notes_text
+    assert 'Row 2 skipped' not in notes_text, notes_text
+
 
 def test_skip_reporting_helpers():
     from bank_statements.skip_reporting import (

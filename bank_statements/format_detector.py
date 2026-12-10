@@ -234,11 +234,20 @@ def normalize_bank_statement_dataframe(
 
     normalized_rows: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    header_row_index = header_index if header_index is not None else 0
+
+    def _sheet_row(data_row: int) -> int:
+        """1-based row number on the original sheet (preamble + header included)."""
+        return header_row_index + 1 + data_row
+
     for data_row, (_, row) in enumerate(working.iterrows(), start=1):
         date_val = row.iloc[date_col] if date_col is not None else None
         if pd.isna(date_val) or str(date_val).strip() == '':
             if collect_skips:
-                skipped.append({'reason': 'missing or blank date', 'row': str(data_row)})
+                skipped.append({
+                    'reason': 'missing or blank date',
+                    'row': str(_sheet_row(data_row)),
+                })
             continue
 
         if desc_col is not None:
@@ -259,7 +268,10 @@ def normalize_bank_statement_dataframe(
         amount = _signed_amount(debit_raw, credit_raw, amount_raw, fee_raw)
         if amount is None:
             if collect_skips:
-                skipped.append({'reason': 'unreadable or missing amount', 'row': str(data_row)})
+                skipped.append({
+                    'reason': 'unreadable or missing amount',
+                    'row': str(_sheet_row(data_row)),
+                })
             continue
 
         # Day-first for DD/MM, as written for ISO. dayfirst=True alone read
@@ -270,7 +282,7 @@ def normalize_bank_statement_dataframe(
             if collect_skips:
                 skipped.append({
                     'reason': f'invalid date: {date_val!s}',
-                    'row': str(data_row),
+                    'row': str(_sheet_row(data_row)),
                 })
             continue
 
