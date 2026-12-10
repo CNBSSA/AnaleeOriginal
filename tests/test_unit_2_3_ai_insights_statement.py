@@ -88,7 +88,7 @@ def test_prepare_summary_includes_statement_block():
     summary = FinancialInsightsGenerator._prepare_transaction_summary(
         None, _sample_rows())
     assert 'Bank statement pattern analysis' in summary
-    assert 'Top spending' in summary
+    assert 'Top spending (gross payments on statement' in summary
 
 
 def test_generate_insights_stores_statement_analysis_in_session(canary_app):

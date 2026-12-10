@@ -154,6 +154,62 @@ def build_cashbook_rows(transactions, *, opening_balance: float = 0.0):
     return rows, running_total
 
 
+def build_financial_position_accounts(
+    user_id: int,
+    accounts,
+    to_date,
+    *,
+    tb_amounts_by_link: dict | None = None,
+    tb_bank_balances_by_link: dict | None = None,
+):
+    """Build asset/liability rows for the statement of financial position.
+
+    Balances follow the trial balance's signed convention (positive = debit,
+    negative = credit). Liability rows are negated for presentation so normal
+    issuer-credit balances stay positive; a debit on a liability or credit on an
+    asset shows as a negative contra amount. Single-legged movement sums are
+    only a fallback when no trial-balance figure exists for the link.
+
+    An account is listed when it has movement lines on its own id **or** a
+    trial-balance row (including zero; ``None`` means absent — e.g. a fully
+    categorised bank whose balance lives only on the TB bank leg).
+    """
+    tb_amounts_by_link = tb_amounts_by_link or {}
+    tb_bank_balances_by_link = tb_bank_balances_by_link or {}
+    movements = _account_totals([a.id for a in accounts], to_date)
+
+    asset_accounts = []
+    liability_accounts = []
+    total_assets = 0
+    total_liabilities = 0
+
+    for account in accounts:
+        balance, entries = movements.get(account.id, (0, 0))
+        category = _account_category(account)
+        tb_signed = tb_amounts_by_link.get(account.link)
+        if not entries and tb_signed is None:
+            continue
+
+        if category == ASSET_CATEGORY:
+            if _link_is_bank(account.link):
+                signed = tb_bank_balances_by_link.get(account.link)
+                if signed is None:
+                    signed = tb_signed if tb_signed is not None else balance
+            else:
+                signed = tb_signed if tb_signed is not None else balance
+            asset_accounts.append({'name': account.name, 'balance': signed})
+            total_assets += signed
+        elif category == LIABILITY_CATEGORY:
+            if tb_signed is not None:
+                signed = -tb_signed
+            else:
+                signed = -balance
+            liability_accounts.append({'name': account.name, 'balance': signed})
+            total_liabilities += signed
+
+    return asset_accounts, liability_accounts, total_assets, total_liabilities
+
+
 from .tb_share_tokens import create_share_token, verify_share_token, DEFAULT_MAX_AGE_SECONDS
 from services.company_settings_access import (
     configuration_redirect,
@@ -708,50 +764,31 @@ def financial_position():
             display_start = fy_bounds['start'].date()
             display_end = fy_bounds['end_inclusive'].date()
 
-        from services.tb_workspace_metrics import trial_balance_metrics_for_fy
-        tb_bank_balances = {}
-        if selected_fy is not None:
-            tb_bank_balances = trial_balance_metrics_for_fy(
-                current_user.id, company_settings, selected_fy,
-            ).get('bank_balances_by_link', {})
-
-        # Get accounts with their transactions for the period
         accounts = Account.query.filter_by(user_id=current_user.id).all()
 
-        # Initialize asset and liability accounts with balances
-        asset_accounts = []
-        liability_accounts = []
-        total_assets = 0
-        total_liabilities = 0
+        tb_amounts_by_link = {}
+        tb_bank_balances_by_link = {}
+        try:
+            ctx = load_trial_balance(current_user.id, as_at=display_end)
+            for row in ctx.rows:
+                tb_amounts_by_link[row.link] = float(row.amount)
+            accounts_by_link = {a.link: a for a in accounts}
+            for link, amount in tb_amounts_by_link.items():
+                acct = accounts_by_link.get(link)
+                if acct is not None and _account_category(acct) == ASSET_CATEGORY \
+                        and _link_is_bank(link):
+                    tb_bank_balances_by_link[link] = amount
+        except ValueError:
+            pass
 
-        # Cumulative to the period end — a bank balance carries forward.
-        movements = _account_totals([a.id for a in accounts], to_date)
-
-        for account in accounts:
-            balance, entries = movements.get(account.id, (0, 0))
-            if not entries:
-                # Nothing has ever happened on this account, so it has no
-                # balance to state. Listing every untouched line of a ~1 000
-                # account chart would bury the figures that do exist.
-                continue
-
-            # Single-legged rows carry the bank's own sign (money in positive),
-            # so an asset balance is positive and a liability balance negative.
-            # Each total is the sum of the rows actually DISPLAYED: the old code
-            # showed abs(balance) but added only the conventionally-signed ones,
-            # so a row could appear on the page and be missing from its total.
-            if _account_category(account) == ASSET_CATEGORY:
-                if _link_is_bank(account.link):
-                    balance = tb_bank_balances.get(account.link, balance)
-                asset_accounts.append({'name': account.name, 'balance': balance})
-                total_assets += balance
-            elif _account_category(account) == LIABILITY_CATEGORY:
-                # Show what is owed as a positive figure.
-                liability_accounts.append({'name': account.name, 'balance': -balance})
-                total_liabilities += -balance
-            # Equity accounts are deliberately NOT listed: this template states
-            # assets, liabilities and net assets, and has no equity section.
-            # Adding one is a new feature, not part of the #15 correction.
+        asset_accounts, liability_accounts, total_assets, total_liabilities = (
+            build_financial_position_accounts(
+                current_user.id,
+                accounts,
+                to_date,
+                tb_amounts_by_link=tb_amounts_by_link,
+                tb_bank_balances_by_link=tb_bank_balances_by_link,
+            ))
 
         return render_template('reports/financial_position.html',
                              start_date=display_start,
