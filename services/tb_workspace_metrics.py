@@ -56,7 +56,7 @@ def trial_balance_metrics_for_fy(
         if category == INCOME_CATEGORY:
             total_income += -amount
         elif category == EXPENSE_CATEGORY:
-            total_expenses += amount if amount > 0 else -amount
+            total_expenses += amount
         if category == ASSET_CATEGORY and _link_is_bank(link):
             bank_balances[link] = float(amount)
 
