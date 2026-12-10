@@ -293,7 +293,6 @@ def user_profile():
         'profile.html',
         form=form,
         profile=prof,
-        show_password_reset_link=not prof['is_workspace_identity'],
     )
 
 
