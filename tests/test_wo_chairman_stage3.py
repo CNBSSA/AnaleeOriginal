@@ -378,7 +378,7 @@ def test_chat_prompt_has_two_labeled_blocks(canary_app):
 
     generate_ai_response(_Client(), 'Summary?', ctx)
     prompt = seen['prompt']
-    assert 'Trial balance (ledger view)' in prompt
+    assert 'Dashboard totals' in prompt
     assert 'Bank activity (FY)' in prompt
 
 
