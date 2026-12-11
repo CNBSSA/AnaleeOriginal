@@ -284,9 +284,13 @@ def test_wo11025_debit_suspense_on_asset_side_aligns_net_assets(canary_app):
 
 
 def test_wo11025_custom_period_shows_real_suspense_account_from_gl(canary_app):
-    """Custom period must not drop ca.900.000 when selected_fy is None (Gate 2 #596)."""
+    """Custom: ca.900.000 once at the signed TB figure; bank leg nets to R0."""
+    from datetime import date
+    from decimal import Decimal
     from models import db, User, CompanySettings, Account, Transaction, UploadedFile
+    from reports.trial_balance_service import SUSPENSE_LINK, load_trial_balance
 
+    as_at = date(2025, 12, 31)
     with canary_app.app_context():
         user = User(
             username='custsp', email='custsp@example.com', subscription_status='active',
@@ -311,6 +315,12 @@ def test_wo11025_custom_period_shows_real_suspense_account_from_gl(canary_app):
             date=datetime(2025, 8, 1), description='Held in suspense', amount=15000.0,
             user_id=user.id, account_id=suspense.id, file_id=f.id))
         db.session.commit()
+        uid = user.id
+        ctx = load_trial_balance(uid, as_at=as_at)
+        amounts = {r.link: r.amount for r in ctx.rows}
+        assert amounts['ca.810.001'] == Decimal('15000.00')
+        assert amounts[SUSPENSE_LINK] == Decimal('-15000.00')
+        assert ctx.total_debits == ctx.total_credits
 
     client = canary_app.test_client()
     client.post('/auth/login', data={'email': 'custsp@example.com', 'password': PASSWORD})
@@ -321,9 +331,11 @@ def test_wo11025_custom_period_shows_real_suspense_account_from_gl(canary_app):
     resp = client.get(url)
     assert resp.status_code == 200
     fp = resp.get_data(as_text=True)
-    assert _money_fp(fp, 'Suspense Account') == 15000.0
+    assert _money_fp(fp, 'Bank Cheque 1') == 15000.0
+    assert _money_fp(fp, 'Suspense Account') == -15000.0
+    assert _fp_label_count(fp, 'Suspense Account') == 1
     net_html = re.search(r'Net Assets</th>\s*<th[^>]*>(-?[\d.]+)</th>', fp)
-    assert net_html and float(net_html.group(1)) == 15000.0
+    assert net_html and float(net_html.group(1)) == 0.0
 
 
 def _money_fp(text, label):

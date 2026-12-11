@@ -773,22 +773,18 @@ def financial_position():
 
         tb_amounts_by_link = {}
         tb_bank_balances_by_link = {}
-        if selected_fy is not None:
-            # FY view: bank and balance-sheet lines follow the trial balance.
-            try:
-                ctx = load_trial_balance(current_user.id, as_at=display_end)
-                for row in ctx.rows:
-                    tb_amounts_by_link[row.link] = float(row.amount)
-                accounts_by_link = {a.link: a for a in fp_accounts}
-                for link, amount in tb_amounts_by_link.items():
-                    acct = accounts_by_link.get(link)
-                    if acct is not None and _account_category(acct) == ASSET_CATEGORY \
-                            and _link_is_bank(link):
-                        tb_bank_balances_by_link[link] = amount
-            except ValueError:
-                pass
-        # Custom period: cumulative GL movements only — no TB open-suspense
-        # overlay; a real ca.900.000 row must not be doubled with TB legs.
+        try:
+            ctx = load_trial_balance(current_user.id, as_at=display_end)
+            for row in ctx.rows:
+                tb_amounts_by_link[row.link] = float(row.amount)
+            accounts_by_link = {a.link: a for a in fp_accounts}
+            for link, amount in tb_amounts_by_link.items():
+                acct = accounts_by_link.get(link)
+                if acct is not None and _account_category(acct) == ASSET_CATEGORY \
+                        and _link_is_bank(link):
+                    tb_bank_balances_by_link[link] = amount
+        except ValueError:
+            pass
 
         asset_accounts, liability_accounts, total_assets, total_liabilities = (
             build_financial_position_accounts(
@@ -799,14 +795,18 @@ def financial_position():
                 tb_bank_balances_by_link=tb_bank_balances_by_link,
             ))
 
-        if tb_suspense_asset:
-            asset_accounts.append(
-                {'name': tb_suspense_name, 'balance': tb_suspense_asset})
-            total_assets += tb_suspense_asset
-        if tb_suspense_liability:
-            liability_accounts.append(
-                {'name': tb_suspense_name, 'balance': tb_suspense_liability})
-            total_liabilities += tb_suspense_liability
+        # FY only: open-suspense side rows from metrics replace the ca.900.000 GL
+        # line (excluded above). Custom keeps ca.900.000 in the builder at the
+        # signed TB figure — no second suspense row appended here.
+        if selected_fy is not None:
+            if tb_suspense_asset:
+                asset_accounts.append(
+                    {'name': tb_suspense_name, 'balance': tb_suspense_asset})
+                total_assets += tb_suspense_asset
+            if tb_suspense_liability:
+                liability_accounts.append(
+                    {'name': tb_suspense_name, 'balance': tb_suspense_liability})
+                total_liabilities += tb_suspense_liability
 
         return render_template('reports/financial_position.html',
                              start_date=display_start,
