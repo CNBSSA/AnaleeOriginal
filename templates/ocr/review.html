@@ -138,7 +138,7 @@
 
     {# Messages are shown once, by base.html. #}
 
-    <form method="POST" action="{{ url_for('ocr.confirm_receipt') }}">
+    <form id="ocr-review-form" method="POST" action="{{ url_for('ocr.confirm_receipt') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
         <input type="hidden" name="filename" value="{{ filename }}"/>
         <input type="hidden" name="has_include_filter" value="1"/>
@@ -181,10 +181,11 @@
                                        value="{{ row.description }}" required>
                             </td>
                             <td>
-                                <input type="number" step="0.01" name="amount" class="form-control"
+                                {# Amount is validated only on ticked rows (submit script below).
+                                   A blank unticked notice row must not block import — #11027. #}
+                                <input type="number" step="0.01" name="amount" class="form-control js-row-amount"
                                        value="{% if not row.statement_notice and row.amount is not none %}{{ '%.2f'|format(row.amount) }}{% endif %}"
-                                       {% if row.statement_notice %}placeholder="Enter amount"{% endif %}
-                                       required>
+                                       {% if row.statement_notice %}placeholder="Enter amount"{% endif %}>
                             </td>
                             {# A confidence figure is only shown once the statement
                                reconciles — "100%" beside a R20 million variance
@@ -224,4 +225,63 @@
            class="btn btn-outline-secondary">Cancel</a>
     </form>
 </div>
+<script>
+(function () {
+    const form = document.getElementById('ocr-review-form');
+    if (!form) return;
+
+    function clearRowValidity(row) {
+        row.querySelectorAll('.js-row-amount, input[name="description"], input[name="date"]').forEach(function (el) {
+            el.setCustomValidity('');
+        });
+    }
+
+    form.querySelectorAll('tbody tr').forEach(function (row) {
+        const include = row.querySelector('input[name="include"]');
+        row.querySelectorAll('.js-row-amount, input[name="description"], input[name="date"]').forEach(function (el) {
+            el.addEventListener('input', function () { el.setCustomValidity(''); });
+            el.addEventListener('change', function () { el.setCustomValidity(''); });
+        });
+        if (include) {
+            include.addEventListener('change', function () { clearRowValidity(row); });
+        }
+    });
+
+    form.addEventListener('submit', function (event) {
+        const importBoxes = form.querySelectorAll('input[name="include"]');
+        if (!importBoxes.length) return;
+        const rows = importBoxes[0].closest('tbody').querySelectorAll('tr');
+        let blocked = false;
+        rows.forEach(function (row) {
+            const ticked = row.querySelector('input[name="include"]')?.checked;
+            if (!ticked) return;
+            const amount = row.querySelector('.js-row-amount');
+            const description = row.querySelector('input[name="description"]');
+            const date = row.querySelector('input[name="date"]');
+            if (amount && !String(amount.value || '').trim()) {
+                amount.setCustomValidity('Enter an amount for each ticked row.');
+                amount.reportValidity();
+                blocked = true;
+            } else if (amount) {
+                amount.setCustomValidity('');
+            }
+            if (description && !String(description.value || '').trim()) {
+                description.setCustomValidity('Enter a description for each ticked row.');
+                if (!blocked) description.reportValidity();
+                blocked = true;
+            } else if (description) {
+                description.setCustomValidity('');
+            }
+            if (date && !String(date.value || '').trim()) {
+                date.setCustomValidity('Enter a date for each ticked row.');
+                if (!blocked) date.reportValidity();
+                blocked = true;
+            } else if (date) {
+                date.setCustomValidity('');
+            }
+        });
+        if (blocked) event.preventDefault();
+    });
+})();
+</script>
 {% endblock %}
