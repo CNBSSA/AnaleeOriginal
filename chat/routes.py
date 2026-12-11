@@ -176,9 +176,15 @@ def get_financial_context(
         logger.error(f"Error getting financial context: {str(e)}")
         return {
             'period_label': '', 'period_start': '', 'period_end': '',
+            'dashboard_total_income': 0,
+            'dashboard_total_expenses': 0,
+            'dashboard_net': 0,
+            'dashboard_transaction_count': 0,
             'income': 0,
             'expenses': 0,
             'balance': 0,
+            'bank_money_in': 0,
+            'bank_money_out': 0,
             'ledger_income': 0,
             'ledger_expenses': 0,
             'ledger_net': 0,

@@ -164,8 +164,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 <p class="mb-1 small text-muted">${context.period_start || ''} – ${context.period_end || ''}</p>
                 <p class="mb-1"><strong>Total Income:</strong> R${(context.dashboard_total_income ?? context.ledger_income ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
                 <p class="mb-1"><strong>Total Expenses:</strong> R${(context.dashboard_total_expenses ?? context.ledger_expenses ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                <p class="mb-1"><strong>Net (dashboard basis):</strong> R${(context.dashboard_net ?? context.ledger_net ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
                 <p class="mb-1"><strong>Transactions (FY):</strong> ${context.dashboard_transaction_count ?? context.total_transactions ?? 0}</p>
                 <p class="mb-1 small text-muted">Bank money in (deposits): R${(context.bank_money_in ?? context.income ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                <p class="mb-1 small text-muted">Bank money out (payments): R${(context.bank_money_out ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
                 ${context.statement ? `<p class="mb-1"><strong>Current statement file:</strong> ${context.statement.filename} (${context.statement.transaction_count} lines on that file)</p>` : ''}
                 ${context.uncategorised ? `<p class="text-warning">Not yet on a real account (FY): ${context.uncategorised}</p>` : ''}
             </div>
