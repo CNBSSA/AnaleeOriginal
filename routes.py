@@ -1232,6 +1232,7 @@ def generate_insights():
             'amount': float(t.amount),
             'category': t.account.category if t.account else 'Uncategorized',
             'account_name': t.account.name if t.account else '',
+            'account_link': t.account.link if t.account else '',
         } for t in transactions]
 
         statement_analysis = analyze_statement_transactions(transaction_data)

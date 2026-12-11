@@ -62,6 +62,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const chatMessages = document.getElementById('chat-messages');
     const urlParams = new URLSearchParams(window.location.search);
     const statementFileId = urlParams.get('file_id');
+    const financialYear = urlParams.get('financial_year');
 
     // Load initial chat history and financial context
     loadChatHistory();
@@ -85,7 +86,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 },
                 body: JSON.stringify({
                     message: message,
-                    file_id: statementFileId ? parseInt(statementFileId, 10) : null
+                    file_id: statementFileId ? parseInt(statementFileId, 10) : null,
+                    financial_year: financialYear ? parseInt(financialYear, 10) : null
                 })
             });
 
@@ -133,8 +135,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
     async function loadFinancialContext() {
         try {
-            const contextUrl = statementFileId
-                ? `/chat/context?file_id=${encodeURIComponent(statementFileId)}`
+            const contextParams = new URLSearchParams();
+            if (statementFileId) contextParams.set('file_id', statementFileId);
+            if (financialYear) contextParams.set('financial_year', financialYear);
+            const contextUrl = contextParams.toString()
+                ? `/chat/context?${contextParams.toString()}`
                 : '/chat/context';
             const response = await fetch(contextUrl);
             const data = await response.json();
@@ -155,13 +160,16 @@ document.addEventListener('DOMContentLoaded', function() {
         // Update summary
         summaryDiv.innerHTML = `
             <div class="mb-3">
-                <h6>${context.period_label ? context.period_label : 'Period'} overview</h6>
+                <h6>${context.period_label ? context.period_label : 'Period'} (dashboard basis)</h6>
                 <p class="mb-1 small text-muted">${context.period_start || ''} – ${context.period_end || ''}</p>
-                <p class="mb-1">Money in: R${context.income.toLocaleString()}</p>
-                <p class="mb-1">Money out: R${context.expenses.toLocaleString()}</p>
-                <p class="mb-1">Net: R${context.balance.toLocaleString()}</p>
-                ${context.statement ? `<p class="mb-1"><strong>Statement:</strong> ${context.statement.filename} (${context.statement.transaction_count} lines)</p>` : ''}
-                ${context.unanalyzed_count ? `<p class="text-warning">Unanalyzed Transactions: ${context.unanalyzed_count}</p>` : ''}
+                <p class="mb-1"><strong>Total Income:</strong> R${(context.dashboard_total_income ?? context.ledger_income ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                <p class="mb-1"><strong>Total Expenses:</strong> R${(context.dashboard_total_expenses ?? context.ledger_expenses ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                <p class="mb-1"><strong>Net (dashboard basis):</strong> R${(context.dashboard_net ?? context.ledger_net ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                <p class="mb-1"><strong>Transactions (FY):</strong> ${context.dashboard_transaction_count ?? context.total_transactions ?? 0}</p>
+                <p class="mb-1 small text-muted">Bank money in (deposits): R${(context.bank_money_in ?? context.income ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                <p class="mb-1 small text-muted">Bank money out (payments): R${(context.bank_money_out ?? 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                ${context.statement ? `<p class="mb-1"><strong>Current statement file:</strong> ${context.statement.filename} (${context.statement.transaction_count} lines on that file)</p>` : ''}
+                ${context.uncategorised ? `<p class="text-warning">Not yet on a real account (FY): ${context.uncategorised}</p>` : ''}
             </div>
         `;
 

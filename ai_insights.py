@@ -6,6 +6,10 @@ import anthropic
 from anthropic import APIError, RateLimitError
 from nlp_utils import get_claude_client as get_openai_client, categorize_transaction
 from config import CLAUDE_MODEL
+from services.deposit_reconciliation import (
+    deposit_buckets_from_rows,
+    format_income_bridge_for_prompt,
+)
 from services.statement_insights import (
     analyze_statement_transactions,
     format_statement_analysis_for_prompt,
@@ -238,24 +242,49 @@ class FinancialInsightsGenerator:
         statement_block = format_statement_analysis_for_prompt(
             analyze_statement_transactions(transactions))
 
-        total_income = sum(t['amount'] for t in transactions if t['amount'] > 0)
-        total_expenses = sum(abs(t['amount']) for t in transactions if t['amount'] < 0)
+        income_category = 'Income'
+        expense_category = 'Expenses'
+
+        def _category_name(raw: object) -> str:
+            return str(raw or 'Uncategorized').strip() or 'Uncategorized'
+
+        total_income = sum(
+            float(t['amount']) for t in transactions
+            if _category_name(t.get('category')) == income_category
+        )
+        total_expenses = sum(
+            -float(t['amount']) for t in transactions
+            if _category_name(t.get('category')) == expense_category
+        )
         transaction_count = len(transactions)
 
-        # Ledger category breakdown (may still be mostly bank accounts until coded)
+        # Ledger category breakdown — same rules as the header totals above.
         categories = {}
         for t in transactions:
-            category = t.get('category', 'Uncategorized')
+            category = _category_name(t.get('category'))
+            amount = float(t['amount'])
             if category not in categories:
-                categories[category] = {'count': 0, 'total': 0}
+                categories[category] = {'count': 0, 'total': 0.0}
             categories[category]['count'] += 1
-            categories[category]['total'] += abs(t['amount'])
+            if category == income_category:
+                categories[category]['total'] += amount
+            elif category == expense_category:
+                categories[category]['total'] += -amount
+            else:
+                categories[category]['total'] += abs(amount)
+
+        buckets = deposit_buckets_from_rows(transactions)
+        bridge_block = format_income_bridge_for_prompt(
+            ledger_income=total_income,
+            buckets=buckets,
+        )
 
         summary = (
             f"Financial Summary:\n"
             f"Total Income: R{total_income:,.2f}\n"
             f"Total Expenses: R{total_expenses:,.2f}\n"
             f"Transaction Count: {transaction_count}\n\n"
+            f"{bridge_block}\n"
             f"{statement_block}\n\n"
             f"Ledger category breakdown:\n"
         )
