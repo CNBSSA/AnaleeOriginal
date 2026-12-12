@@ -753,7 +753,23 @@ def financial_position():
             display_start = fy_bounds['start'].date()
             display_end = fy_bounds['end_inclusive'].date()
 
+        from services.tb_workspace_metrics import trial_balance_metrics_for_fy
+        tb_suspense_liability = 0.0
+        tb_suspense_asset = 0.0
+        tb_suspense_name = SUSPENSE_NAME
+        if selected_fy is not None:
+            tb_metrics = trial_balance_metrics_for_fy(
+                current_user.id, company_settings, selected_fy,
+            )
+            tb_suspense_liability = tb_metrics.get('suspense_liability', 0.0)
+            tb_suspense_asset = tb_metrics.get('suspense_asset', 0.0)
+            tb_suspense_name = tb_metrics.get('suspense_name', SUSPENSE_NAME)
+
         accounts = Account.query.filter_by(user_id=current_user.id).all()
+        fp_accounts = accounts
+        if selected_fy is not None:
+            # FY view: TB open-suspense rows below replace the ca.900.000 GL line.
+            fp_accounts = [a for a in accounts if a.link != SUSPENSE_LINK]
 
         tb_amounts_by_link = {}
         tb_bank_balances_by_link = {}
@@ -761,7 +777,7 @@ def financial_position():
             ctx = load_trial_balance(current_user.id, as_at=display_end)
             for row in ctx.rows:
                 tb_amounts_by_link[row.link] = float(row.amount)
-            accounts_by_link = {a.link: a for a in accounts}
+            accounts_by_link = {a.link: a for a in fp_accounts}
             for link, amount in tb_amounts_by_link.items():
                 acct = accounts_by_link.get(link)
                 if acct is not None and _account_category(acct) == ASSET_CATEGORY \
@@ -773,11 +789,24 @@ def financial_position():
         asset_accounts, liability_accounts, total_assets, total_liabilities = (
             build_financial_position_accounts(
                 current_user.id,
-                accounts,
+                fp_accounts,
                 to_date,
                 tb_amounts_by_link=tb_amounts_by_link,
                 tb_bank_balances_by_link=tb_bank_balances_by_link,
             ))
+
+        # FY only: open-suspense side rows from metrics replace the ca.900.000 GL
+        # line (excluded above). Custom keeps ca.900.000 in the builder at the
+        # signed TB figure — no second suspense row appended here.
+        if selected_fy is not None:
+            if tb_suspense_asset:
+                asset_accounts.append(
+                    {'name': tb_suspense_name, 'balance': tb_suspense_asset})
+                total_assets += tb_suspense_asset
+            if tb_suspense_liability:
+                liability_accounts.append(
+                    {'name': tb_suspense_name, 'balance': tb_suspense_liability})
+                total_liabilities += tb_suspense_liability
 
         return render_template('reports/financial_position.html',
                              start_date=display_start,

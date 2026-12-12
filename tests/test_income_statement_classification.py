@@ -184,8 +184,65 @@ def test_financial_position_reports_both_sides(books):
         'assets were always empty — "Assets" is the category, not "Current Asset"'
     assert _money(body, 'Trade Payables') == -9000.00, (
         'a TB debit on payables is contra — must not read as a positive liability')
+    # Work #11025: R25,000 receipt still filed to the bank (uncategorised). TB
+    # double-entry shows a matching credit suspense liability; Financial Position
+    # must agree with the trial balance, not hide that open item.
+    assert _money(body, 'Suspense Account') == 25000.00
     assert _money(body, 'Total Assets') == 25000.00
-    assert _money(body, 'Total Liabilities') == -9000.00
+    assert _money(body, 'Total Liabilities') == 16000.00
+
+
+def test_financial_position_net_assets_match_trial_balance_story(books):
+    """Net assets = total assets − total liabilities (same as the page footer).
+
+    With #11277/#11282 on develop: bank R25,000; payables contra −R9,000; open
+    suspense liability R25,000 → liabilities R16,000 and net assets R9,000.
+    """
+    from datetime import datetime
+
+    from models import User
+    from reports.trial_balance_service import SUSPENSE_LINK, load_trial_balance
+    from services.tb_workspace_metrics import trial_balance_metrics_for_fy
+
+    app, client = books
+    with app.app_context():
+        from models import CompanySettings
+
+        user = User.query.filter_by(email=EMAIL).first()
+        settings = CompanySettings.query.filter_by(user_id=user.id).first()
+        ctx = load_trial_balance(user.id, as_at=datetime(2025, 12, 31))
+        amounts = {r.link: float(r.amount) for r in ctx.rows}
+        assert ctx.total_debits == ctx.total_credits
+        bank_tb = float(amounts['ca.810.001'])
+        metrics = trial_balance_metrics_for_fy(user.id, settings, 2025)
+        assert bank_tb == 25000.0
+        assert metrics['suspense_liability'] == 25000.0
+        assert float(amounts.get(SUSPENSE_LINK, 0)) < 0
+
+    body = _page(client, '/financial-position?financial_year=2025', 'Total Assets')
+    assert _money(body, 'Total Assets') == 25000.00
+    assert _money(body, 'Total Liabilities') == 16000.00
+    assert _money(body, 'Net Assets') == 9000.00
+    assert _money(body, 'Net Assets') == (
+        _money(body, 'Total Assets') - _money(body, 'Total Liabilities'))
+
+
+def test_mutation_fy_suspense_overlay_removed_fails(books, monkeypatch):
+    from services import tb_workspace_metrics
+
+    real_fn = tb_workspace_metrics.trial_balance_metrics_for_fy
+
+    def no_suspense(uid, settings, start_year):
+        out = dict(real_fn(uid, settings, start_year))
+        out['suspense_liability'] = 0.0
+        out['suspense_asset'] = 0.0
+        return out
+
+    monkeypatch.setattr(tb_workspace_metrics, 'trial_balance_metrics_for_fy', no_suspense)
+    _app, client = books
+    body = _page(client, '/financial-position?financial_year=2025', 'Total Assets')
+    with pytest.raises(AssertionError):
+        assert _money(body, 'Suspense Account') == 25000.00
 
 
 def test_financial_position_excludes_income_statement_accounts(books):
