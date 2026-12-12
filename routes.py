@@ -230,6 +230,7 @@ def dashboard():
     return render_template('dashboard.html',
         total_income=total_income,
         total_expenses=total_expenses,
+        dashboard_tb_totals_available=tb_metrics.get('ctx') is not None,
         monthly_labels=monthly_labels,
         monthly_income=[float(v) for v in monthly_income],
         monthly_expenses=[float(v) for v in monthly_expenses],
@@ -242,7 +243,17 @@ def dashboard():
         current_year=selected_fy,
         fy_start=fy_start,
         fy_end_date=fy_end_date,
+        company_name=company_settings.company_name if company_settings else '',
     )
+
+
+@main.route('/company/switch/<int:target_user_id>', methods=['POST'])
+@login_required
+def company_switch(target_user_id):
+    """Switch company/workspace within existing entitlements only (Work #11006)."""
+    from services.company_switcher import perform_company_switch
+    return perform_company_switch(target_user_id)
+
 
 @main.route('/settings', methods=['GET', 'POST'])
 @login_required

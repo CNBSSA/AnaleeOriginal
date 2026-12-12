@@ -33,7 +33,7 @@ import os
 
 from config import env_flag
 
-from flask import session
+from flask import jsonify, redirect, session, url_for
 
 
 def enforcement_enabled():
@@ -134,6 +134,39 @@ def company_setup_complete(user_id: int) -> bool:
         Account.link.like("ca.810%"),
         Account.is_active.is_(True),
     ).first() is not None
+
+
+ENTITLEMENT_DENIED_MESSAGE = (
+    "Analee is available to The Accountants subscribers and Practice Club members."
+)
+
+ENTITLEMENT_DENIED_JSON = {
+    "success": False,
+    "error": ENTITLEMENT_DENIED_MESSAGE,
+}
+
+
+def wants_api_entitlement_response(request) -> bool:
+    """True when the client expects JSON (fetch/XHR), not an HTML redirect."""
+    xhr = (request.headers.get("X-Requested-With") or "").strip().lower()
+    if xhr in ("xmlhttprequest", "fetch"):
+        return True
+    if getattr(request, "is_json", False):
+        return True
+    content_type = (request.content_type or "").split(";", 1)[0].strip().lower()
+    if content_type == "application/json":
+        return True
+    accept = (request.headers.get("Accept") or "").lower()
+    if "application/json" in accept and "text/html" not in accept.split(",")[0]:
+        return True
+    return False
+
+
+def entitlement_denied_response(request):
+    """Redirect HTML navigations; return JSON 403 for fetch/XHR callers."""
+    if wants_api_entitlement_response(request):
+        return jsonify(ENTITLEMENT_DENIED_JSON), 403
+    return redirect(url_for("main.entitlement_required"))
 
 
 def setup_funnel_write_allowed(method, endpoint, user) -> bool:

@@ -12,7 +12,12 @@ from sqlalchemy import text
 from flask_apscheduler import APScheduler
 from flask_wtf.csrf import CSRFProtect
 from flask_login import LoginManager, current_user
-from config import MAX_UPLOAD_BYTES, ProductionConfig, env_flag
+from config import (
+    MAX_UPLOAD_BYTES,
+    ProductionConfig,
+    env_flag,
+    resolve_club_hub_home_url,
+)
 
 # Configure logging with detailed format
 logging.basicConfig(
@@ -287,7 +292,8 @@ def create_app(env=None):
             # left to the browser (work-orders #69, R7).
             'SESSION_COOKIE_SAMESITE': 'Lax',
             'REMEMBER_COOKIE_SECURE': secure_cookies,
-            'REMEMBER_COOKIE_HTTPONLY': True
+            'REMEMBER_COOKIE_HTTPONLY': True,
+            'CLUB_HUB_HOME_URL': resolve_club_hub_home_url(),
         })
 
         # ProductionConfig (config.py) was never applied — create_app imported
@@ -370,6 +376,11 @@ def create_app(env=None):
             rather than clicking a button that silently refuses."""
             return {"analee_read_only": bool(getattr(g, "analee_read_only", False))}
 
+        @app.context_processor
+        def _company_switcher_context():
+            from services.company_switcher import switcher_template_context
+            return switcher_template_context()
+
         @app.before_request
         def _analee_entitlement_gate():
             """Restrict Analee to Practice Club members OR Accountants/Analee
@@ -410,7 +421,7 @@ def create_app(env=None):
                 if entitlement.setup_funnel_write_allowed(
                         request.method, endpoint, current_user):
                     return
-                return redirect(url_for("main.entitlement_required"))
+                return entitlement.entitlement_denied_response(request)
 
         # Import and register blueprints within app context
         with app.app_context():

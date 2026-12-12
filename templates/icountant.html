@@ -280,7 +280,10 @@ document.addEventListener('DOMContentLoaded', function() {
         // spinner up indefinitely (work-orders #56).
         const controller = new AbortController();
         const insightsTimer = setTimeout(() => controller.abort(), 45000);
-        fetch(`/api/icountant/${transactionId}/insights`, { signal: controller.signal })
+        fetch(`/api/icountant/${transactionId}/insights`, {
+            signal: controller.signal,
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        })
             .then((response) => response.json())
             .then((data) => {
                 if (!data.success) {

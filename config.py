@@ -31,6 +31,15 @@ CLAUDE_MODEL = os.environ.get('CLAUDE_MODEL', _CLAUDE_DEFAULT)
 # under this ceiling. Override with MAX_UPLOAD_MB.
 MAX_UPLOAD_BYTES = int(os.environ.get('MAX_UPLOAD_MB', '40')) * 1024 * 1024
 
+# Practice Club nav "Back" target (templates/base.html). Resolved at app boot so
+# staging can set CLUB_HUB_HOME_URL without code changes (Work #11020).
+CLUB_HUB_HOME_URL_DEFAULT = 'https://www.accountantsclubhouse.com/home/'
+
+
+def resolve_club_hub_home_url() -> str:
+    raw = (os.environ.get('CLUB_HUB_HOME_URL') or '').strip()
+    return raw or CLUB_HUB_HOME_URL_DEFAULT
+
 
 def env_flag(name: str, default: bool = False) -> bool:
     """Read an on/off switch from the environment the same way everywhere
@@ -46,6 +55,8 @@ def env_flag(name: str, default: bool = False) -> bool:
 class Config:
     """Base configuration"""
     SECRET_KEY = os.environ.get('FLASK_SECRET_KEY', os.urandom(24).hex())
+    # ``create_app`` sets ``app.config['CLUB_HUB_HOME_URL']`` from ``resolve_club_hub_home_url()``.
+    CLUB_HUB_HOME_URL_DEFAULT = CLUB_HUB_HOME_URL_DEFAULT
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     TEMPLATES_AUTO_RELOAD = True
     PROTECT_PRODUCTION = True  # Global flag to prevent production modifications
