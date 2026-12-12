@@ -242,6 +242,7 @@ def dashboard():
         current_year=selected_fy,
         fy_start=fy_start,
         fy_end_date=fy_end_date,
+        company_name=company_settings.company_name if company_settings else '',
     )
 
 @main.route('/settings', methods=['GET', 'POST'])
