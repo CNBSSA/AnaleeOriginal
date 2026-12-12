@@ -72,6 +72,18 @@
                         </div>
                     </div>
                 </div>
+                <div class="mt-3">
+                    <p class="small text-muted mb-1" id="dashboard-totals-basis-notice">
+                        {% if dashboard_tb_totals_available %}
+                        Income, Expenses and Net are categorised trial-balance figures for the selected financial year (profit-and-loss movement in that period). Uncategorised statement lines are excluded until categorised.
+                        {% else %}
+                        Income, Expenses and Net show R0.00 until company settings allow a trial balance to be loaded for the selected financial year. They are not categorised ledger totals in this state.
+                        {% endif %}
+                    </p>
+                    <p class="small text-muted mb-0" id="dashboard-activity-basis-notice">
+                        Transaction Count includes all transactions in the selected financial year, whether categorised or not. Recent Transactions shows the latest 20 of them.
+                    </p>
+                </div>
             </div>
         </div>
     </div>

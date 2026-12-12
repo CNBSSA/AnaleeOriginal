@@ -230,6 +230,7 @@ def dashboard():
     return render_template('dashboard.html',
         total_income=total_income,
         total_expenses=total_expenses,
+        dashboard_tb_totals_available=tb_metrics.get('ctx') is not None,
         monthly_labels=monthly_labels,
         monthly_income=[float(v) for v in monthly_income],
         monthly_expenses=[float(v) for v in monthly_expenses],
