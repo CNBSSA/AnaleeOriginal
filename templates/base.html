@@ -74,6 +74,31 @@
                             </li>
                         </ul>
                         <ul class="navbar-nav ms-auto">
+                            {% if company_switcher_visible %}
+                            <li class="nav-item dropdown me-2">
+                                <a class="nav-link dropdown-toggle" href="#" id="companySwitcherDropdown"
+                                   role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                                    <span id="company-switcher-active-label">{{ active_company_name }}</span>
+                                </a>
+                                <ul class="dropdown-menu dropdown-menu-end" id="company-switcher-menu"
+                                    aria-labelledby="companySwitcherDropdown">
+                                    {% for company in company_switcher_options %}
+                                    <li>
+                                        {% if company.is_current %}
+                                        <span class="dropdown-item-text fw-bold">{{ company.company_name }} (current)</span>
+                                        {% else %}
+                                        <form method="post" action="{{ url_for('main.company_switch', target_user_id=company.user_id) }}">
+                                            {% if csrf_token is defined %}
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            {% endif %}
+                                            <button type="submit" class="dropdown-item">{{ company.company_name }}</button>
+                                        </form>
+                                        {% endif %}
+                                    </li>
+                                    {% endfor %}
+                                </ul>
+                            </li>
+                            {% endif %}
                             {% if session.get('practice_return_uid') and session.get('workspace_session') %}
                             <li class="nav-item me-2">
                                 {# Literal paths (not url_for): a stale session key must never

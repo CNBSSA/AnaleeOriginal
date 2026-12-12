@@ -376,6 +376,11 @@ def create_app(env=None):
             rather than clicking a button that silently refuses."""
             return {"analee_read_only": bool(getattr(g, "analee_read_only", False))}
 
+        @app.context_processor
+        def _company_switcher_context():
+            from services.company_switcher import switcher_template_context
+            return switcher_template_context()
+
         @app.before_request
         def _analee_entitlement_gate():
             """Restrict Analee to Practice Club members OR Accountants/Analee
