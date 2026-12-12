@@ -87,42 +87,54 @@ class FinancialInsightsGenerator:
             # Prepare transaction for analysis
             transaction_summary = self._prepare_transaction_summary([transaction])
 
-            # Get AI categorization with error handling
+            # One Claude round-trip for Ask Analee (work-order #11033). The old path
+            # called categorize_transaction and then messages.create — two
+            # sequential API waits (~18s total in production).
+            category, confidence, explanation = None, 0, "Categorization unavailable"
+            insights = "AI insights currently unavailable. Using basic analysis."
             try:
-                category, confidence, explanation = categorize_transaction(transaction.get('description', ''))
-            except (APIError, RateLimitError) as e:
-                logger.error(f"AI API Error in categorization: {str(e)}")
-                self.service_status.record_error(e)
-                return self._generate_fallback_insights([transaction], error=f"AI service error: {str(e)}")
-            except Exception as e:
-                logger.error(f"Unexpected error in categorization: {str(e)}")
-                self.service_status.record_error(e)
-                category, confidence, explanation = None, 0, "Categorization unavailable"
-
-            # Generate insights using OpenAI with enhanced error handling
-            try:
-                max_tokens = 300 if self.env == 'production' else 500
-                temperature = 0.5 if self.env == 'production' else 0.7
-
+                from nlp_utils import CATEGORIES as NLP_CATEGORIES
+                max_tokens = 400 if self.env == 'production' else 550
+                combined_prompt = (
+                    f"Analyze this financial transaction for an accountant.\n\n"
+                    f"{transaction_summary}\n\n"
+                    "Reply using exactly this format:\n"
+                    f"Line 1 — category suggestion: one of {', '.join(NLP_CATEGORIES)} "
+                    "as category|confidence(0-1)|short explanation\n"
+                    "Line 2: ---\n"
+                    "Line 3 onward: short narrative insights for the accountant."
+                )
                 response = self.client.messages.create(
                     model=CLAUDE_MODEL,
                     max_tokens=max_tokens,
-                    system="You are a financial analyst providing insights on transaction data.",
-                    messages=[{"role": "user", "content": f"Analyze this financial transaction and provide key insights: {transaction_summary}"}]
+                    system=("You are a financial analyst for South African bank "
+                            "statement lines. Follow the output format exactly."),
+                    messages=[{"role": "user", "content": combined_prompt}],
                 )
-
-                insights = response.content[0].text
+                body = response.content[0].text.strip()
+                parts = body.split('---', 1)
+                header = parts[0].strip().splitlines()[0] if parts else ''
+                insights = (parts[1].strip() if len(parts) > 1 else body) or insights
+                fields = header.split('|')
+                if len(fields) == 3:
+                    cat = fields[0].strip().lower()
+                    if cat in NLP_CATEGORIES:
+                        category = cat
+                    try:
+                        confidence = max(0.0, min(1.0, float(fields[1].strip())))
+                    except ValueError:
+                        confidence = 0.5
+                    explanation = fields[2].strip()
                 self.service_status.record_success()
-                self._log_service_status("generate_insights")
+                self._log_service_status("generate_transaction_insights")
 
-            except anthropic.APIError as e:
+            except (APIError, RateLimitError, anthropic.APIError) as e:
                 logger.error(f"Claude API Error: {str(e)}")
                 self.service_status.record_error(e)
                 return self._generate_fallback_insights([transaction], error=f"AI service error: {str(e)}")
             except Exception as e:
                 logger.error(f"Unexpected error generating insights: {str(e)}")
                 self.service_status.record_error(e)
-                insights = "AI insights currently unavailable. Using basic analysis."
 
             return {
                 'success': True,
