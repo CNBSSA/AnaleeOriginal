@@ -169,8 +169,10 @@ def test_login_only_can_finish_setup_when_entitlement_enforced(canary_app, monke
         headers={"X-Requested-With": "XMLHttpRequest"},
         follow_redirects=False,
     )
-    assert up2.status_code == 302
-    assert "/entitlement-required" in (up2.headers.get("Location") or "")
+    assert up2.status_code == 403
+    body = up2.get_json()
+    assert body.get("success") is False
+    assert body.get("error")
 
 
 def test_trial_balance_readable_after_setup_when_entitlement_enforced(
