@@ -136,6 +136,24 @@ def _account_totals(account_ids, end_date, start_date=None):
     }
 
 
+def build_cashbook_rows(transactions, *, opening_balance: float = 0.0):
+    """Running balance per statement line for the cashbook report.
+
+    Computed in Python — not in the Jinja template — because ``{% set %}`` inside
+    a ``{% for %}`` loop does not accumulate across iterations (Work #11026), so
+    each row showed only its own amount and the closing balance stayed 0.00.
+    """
+    running_total = float(opening_balance)
+    rows = []
+    for txn in transactions:
+        running_total += float(txn.amount)
+        rows.append({
+            'transaction': txn,
+            'running_balance': running_total,
+        })
+    return rows, running_total
+
+
 def build_financial_position_accounts(
     user_id: int,
     accounts,
@@ -305,19 +323,12 @@ def cashbook():
             ).order_by(Transaction.date).all()
             display_start, display_end = from_date, to_date
 
-        running_total = 0.0
-        cashbook_rows = []
-        for txn in transactions:
-            running_total += float(txn.amount)
-            cashbook_rows.append({
-                'transaction': txn,
-                'running_balance': running_total,
-            })
+        cashbook_rows, closing_running_balance = build_cashbook_rows(transactions)
 
         return render_template('reports/cashbook.html',
                              transactions=transactions,
                              cashbook_rows=cashbook_rows,
-                             closing_running_balance=running_total,
+                             closing_running_balance=closing_running_balance,
                              start_date=display_start,
                              end_date=display_end,
                              min_date=min_date,
