@@ -295,3 +295,194 @@ def test_club_session_can_open_profile_without_identity_leak(canary_app, monkeyp
     assert NAV_PROFILE_HREF in client.get("/dashboard").get_data(as_text=True)
     with client.session_transaction() as sess:
         assert sess.get("club_session") is True
+
+
+# --- Reconciliation pins (#11018 builder over develop + #11006 switcher) ---
+
+SWITCHER_MENU_ID = 'id="company-switcher-menu"'
+
+
+def _books_specimen(canary_app, email="books-pin@example.com"):
+    """Minimal categorised bank line so trial balance debits equal credits."""
+    from datetime import datetime
+
+    from models import Account, CompanySettings, Transaction, UploadedFile, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username=email,
+            email=email,
+            subscription_status="active",
+        )
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(
+            CompanySettings(
+                user_id=user.id,
+                company_name="Books Pin Co",
+                financial_year_end=2,
+            )
+        )
+        db.session.commit()
+        uid = user.id
+        bank = Account(
+            link="ca.810.001",
+            name="Bank Cheque Account 1",
+            category="Assets",
+            sub_category="Assets",
+            user_id=uid,
+        )
+        sales = Account(
+            link="i.100.000",
+            name="Sales",
+            category="Income",
+            sub_category="Income",
+            user_id=uid,
+        )
+        db.session.add_all([bank, sales])
+        db.session.flush()
+        stmt = UploadedFile(filename="pin.csv", user_id=uid, bank_account_id=bank.id)
+        db.session.add(stmt)
+        db.session.flush()
+        db.session.add(
+            Transaction(
+                date=datetime(2025, 5, 1),
+                description="Sale pin",
+                amount=1000.0,
+                user_id=uid,
+                account_id=sales.id,
+                file_id=stmt.id,
+            )
+        )
+        db.session.commit()
+    return uid, email
+
+
+def _transaction_rows(app, uid):
+    from models import Transaction
+
+    with app.app_context():
+        rows = Transaction.query.filter_by(user_id=uid).order_by(Transaction.id).all()
+        return [
+            (r.id, r.date.isoformat(), r.description, r.amount, r.account_id, r.file_id)
+            for r in rows
+        ]
+
+
+def _trial_balance_balanced(app, uid):
+    from datetime import datetime
+
+    from reports.trial_balance_service import load_trial_balance
+
+    with app.app_context():
+        ctx = load_trial_balance(uid, as_at=datetime(2025, 6, 30))
+        return ctx.total_debits, ctx.total_credits
+
+
+def test_reconcile_nav_renders_company_switcher_and_profile(canary_app, monkeypatch):
+    _enable(monkeypatch)
+    _mk_accountant(canary_app)
+    ws_a = _mk_workspace(canary_app, "acc-7-recon-a", "Recon Alpha")
+    ws_b = _mk_workspace(canary_app, "acc-7-recon-b", "Recon Beta")
+
+    client = canary_app.test_client()
+    _login(client)
+    client.post(f"/practice/open/{ws_a}")
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert SWITCHER_MENU_ID in html
+    assert NAV_PROFILE_HREF in html
+    assert "Recon Alpha" in html and "Recon Beta" in html
+
+    _ = ws_b  # both workspaces listed in switcher
+
+
+def test_reconcile_company_switch_does_not_cross_change_workspace_preferences(
+        canary_app, monkeypatch):
+    from models import User
+
+    _enable(monkeypatch)
+    _mk_accountant(canary_app)
+    ws_a = _mk_workspace(canary_app, "acc-7-pref-a", "Pref Alpha")
+    ws_b = _mk_workspace(canary_app, "acc-7-pref-b", "Pref Beta")
+
+    with canary_app.app_context():
+        email_a = User.query.get(ws_a).email
+        email_b = User.query.get(ws_b).email
+
+    client = canary_app.test_client()
+    _login(client)
+    client.post(f"/practice/open/{ws_a}")
+
+    client.post(
+        PROFILE_URL,
+        data={"autoprocess_on_import": "y", "submit": "Save profile"},
+        follow_redirects=True,
+    )
+    with canary_app.app_context():
+        assert User.query.get(ws_a).autoprocess_on_import is True
+        assert User.query.get(ws_b).autoprocess_on_import in (False, None)
+
+    client.post(f"/company/switch/{ws_b}")
+    html_b = client.get(PROFILE_URL).get_data(as_text=True)
+    assert email_b in html_b
+    assert email_a not in html_b
+
+    with canary_app.app_context():
+        assert User.query.get(ws_a).autoprocess_on_import is True
+        assert User.query.get(ws_b).autoprocess_on_import in (False, None)
+
+
+def test_reconcile_profile_post_does_not_change_active_company(canary_app, monkeypatch):
+    _enable(monkeypatch)
+    _mk_accountant(canary_app)
+    ws_a = _mk_workspace(canary_app, "acc-7-sess-a", "Session Alpha")
+    _mk_workspace(canary_app, "acc-7-sess-b", "Session Beta")
+
+    client = canary_app.test_client()
+    _login(client)
+    client.post(f"/practice/open/{ws_a}")
+    with client.session_transaction() as sess:
+        active_before = sess.get("_user_id")
+
+    client.post(
+        PROFILE_URL,
+        data={"autoprocess_on_import": "y", "submit": "Save profile"},
+        follow_redirects=True,
+    )
+    with client.session_transaction() as sess:
+        assert sess.get("_user_id") == active_before == str(ws_a)
+
+
+def test_profile_post_accepted_and_refused_leaves_books_unchanged(canary_app):
+    uid, email = _books_specimen(canary_app)
+    tx_before = _transaction_rows(canary_app, uid)
+    dr_before, cr_before = _trial_balance_balanced(canary_app, uid)
+    assert dr_before == cr_before
+
+    client = canary_app.test_client()
+    _login_human(client, email)
+
+    client.post(
+        PROFILE_URL,
+        data={"autoprocess_on_import": "y", "submit": "Save profile"},
+        follow_redirects=True,
+    )
+    assert _transaction_rows(canary_app, uid) == tx_before
+    dr_mid, cr_mid = _trial_balance_balanced(canary_app, uid)
+    assert dr_mid == cr_before == cr_mid
+    assert dr_mid == dr_before
+
+    client.post(
+        PROFILE_URL,
+        data={
+            "email": "attacker@evil.example",
+            "autoprocess_on_import": "y",
+            "submit": "Save profile",
+        },
+        follow_redirects=True,
+    )
+    assert _transaction_rows(canary_app, uid) == tx_before
+    dr_after, cr_after = _trial_balance_balanced(canary_app, uid)
+    assert dr_after == dr_before
+    assert cr_after == cr_before
