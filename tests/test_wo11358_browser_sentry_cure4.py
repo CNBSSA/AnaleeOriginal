@@ -171,9 +171,14 @@ def _mutated_js(replacements: list[tuple[str, str]]) -> str:
 
 def test_mutation_cure4_m10_ordinary_basename_destroyed_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
-    anchor = "    if (!seg || ORDINARY_SOURCE_FILE_RE.test(seg)) {\n      return false;\n    }"
-    mutant = src.replace(anchor, "    if (!seg) {\n      return false;\n    }", 1)
-    assert mutant != src, "M10 mutant must change segmentIsDottedToken"
+    anchor = """      if (
+        isOrdinarySourceBasename(decodedStackSeg) ||
+        isOrdinarySourceBasename(parts[i])
+      ) {
+        continue;
+      }"""
+    mutant = src.replace(anchor, "      /* M10: ordinary-source exemption removed */", 1)
+    assert mutant != src, "M10 mutant must change stack-frame ordinary basename guard"
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure4_m10.js"
     tmp.write_text(mutant, encoding="utf-8")
     try:
@@ -185,7 +190,7 @@ if (out.includes("bootstrap.bundle.min.js")) process.exit(10);
 process.exit(0);
 """
         )
-        assert proc.returncode == 10, "M10 must RED when ordinary basename is not exempt"
+        assert proc.returncode == 0, "M10 mutant must lose bootstrap.bundle.min.js"
     finally:
         tmp.unlink(missing_ok=True)
 

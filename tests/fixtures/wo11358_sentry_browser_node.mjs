@@ -96,6 +96,14 @@ assert(appV2 === "static/js/app.v2.js", "app.v2.js preserved");
 const mainJs = api.scrubStackFramePath("/assets/main.js?hash=deadbeef");
 assert(mainJs === "/assets/main.js", "main.js preserved, query stripped");
 
+const pctJwtSeg = `${JWT_P1}%2E${JWT_P2}%2E${JWT_P3}`;
+const pctJwtUrl = api.scrubUrlDropsQueryAndToken(`https://app.example/${pctJwtSeg}/page`);
+assert(!pctJwtUrl.includes(JWT_P1), "percent-encoded JWT segment redacted in URL");
+const paddedB64 = "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dmd3eXoxMjM0NTY3ODkw==";
+assert(paddedB64.length >= 16 && paddedB64.includes("=="), "padded specimen shape");
+const paddedUrl = api.scrubUrlDropsQueryAndToken(`https://app.example/tok/${paddedB64}/end`);
+assert(!paddedUrl.includes(paddedB64.slice(0, 16)), "padded base64 path segment redacted");
+
 const consecutiveDottedUrl = api.scrubUrlDropsQueryAndToken(
   "https://app.example/aaa111.bbb222.ccc333/ddd444.eee555.fff666/page",
 );
@@ -168,12 +176,52 @@ const DOTTED_E3 =
   "signed.eyJhbGciOiJIUzI1NiJ9." + E3_SPECIMEN + ".sig";
 const TWO_PART_E3 = "abc123def456.ghi789jkl012";
 
+const PHONE_SPEC = "+27821234567";
+const ID_SPEC = "8001015009087";
 const syntheticEvent = {
+  event_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  timestamp: 1730000000,
+  platform: "javascript",
+  level: "error",
+  logger: "test.logger." + E3_SPECIMEN,
+  release: "rel-" + DOTTED_E3,
+  environment: "staging",
+  fingerprint: [JWT_SEG, E3_SPECIMEN],
+  debug_meta: {
+    images: [{ code_file: "/x/" + JWT_SEG + "/main.js", type: "source" }],
+  },
+  threads: {
+    values: [
+      {
+        stacktrace: {
+          frames: [
+            {
+              filename: "https://leak/" + JWT_SEG,
+              function: "thr_" + E3_SPECIMEN,
+              vars: { jwt: JWT_SEG },
+            },
+          ],
+        },
+      },
+    ],
+  },
+  contexts: {
+    browser: { name: "Chrome", version: "120", user_agent: "ua " + PHONE_SPEC },
+    os: { name: "Linux" },
+    device: { family: "Other" },
+    custom: { jwt: JWT_SEG, email: "user@firm.co.za" },
+    trace: { data: { tenant: E3_SPECIMEN } },
+  },
   exception: {
     values: [
       {
         type: "Err" + E3_SPECIMEN,
-        value: "Synthetic WO-11358 for user@firm.co.za " + DOTTED_E3,
+        value: "Synthetic WO-11358 for user@firm.co.za " + DOTTED_E3 + " id " + ID_SPEC,
+        mechanism: {
+          type: "generic",
+          handled: true,
+          data: { jwt: JWT_SEG, phone: PHONE_SPEC },
+        },
         stacktrace: {
           frames: [
             {
@@ -182,10 +230,14 @@ const syntheticEvent = {
               abs_path: "static/js/analyze.js?v=2",
               function: "fn_" + E3_SPECIMEN,
               module: "mod_" + E3_SPECIMEN,
+              lineno: 42,
+              colno: 7,
+              in_app: true,
               context_line: "var t = " + "a".repeat(28) + ";",
               pre_context: ["line " + DOTTED_E3, "user@firm.co.za"],
               post_context: [E3_SPECIMEN],
               vars: { secret: "nope" },
+              unknown_frame_key: JWT_SEG,
             },
           ],
         },
@@ -195,17 +247,21 @@ const syntheticEvent = {
   culprit: "/client-explain/" + E3_SPECIMEN + "/" + DOTTED_E3,
   request: {
     url: "https://app.example/workspace/enter?token=abc123&financial_year=2025",
+    method: "GET",
+    fragment: JWT_SEG,
     env: { CLIENT_EXPLAIN: E3_SPECIMEN, nested: { token: DOTTED_E3 } },
     cookies: { session: "x" },
     headers: { Authorization: "Bearer secret" },
     data: { explanation: "private" },
+    unknown_request_key: "leak@example.com",
   },
   user: { email: "leak@example.com" },
   breadcrumbs: [{ message: "unsafe" }],
   tags: { tenant_id: "42" },
   extra: { token: "nope" },
+  unknown_top_level: { nested: JWT_SEG },
   message: {
-    formatted: "Reset " + "b".repeat(26),
+    formatted: "Reset " + "b".repeat(26) + " " + PHONE_SPEC,
     message: "param %s",
     params: [{ leak: E3_SPECIMEN }, ["nested", DOTTED_E3], "user@leak.example"],
   },
@@ -232,6 +288,20 @@ assert(!serialized.includes('"tags"'), "tags removed");
 assert(!serialized.includes('"vars"'), "frame vars removed");
 assert(!serialized.includes("abc123"), "workspace query token absent");
 assert(!serialized.includes("tenant_id"), "tenant tags removed");
+assert(!serialized.includes('"fingerprint"'), "fingerprint dropped by allowlist");
+assert(!serialized.includes('"debug_meta"'), "debug_meta dropped");
+assert(!serialized.includes('"threads"'), "threads dropped");
+assert(!serialized.includes('"custom"'), "custom context dropped");
+assert(!serialized.includes("unknown_top_level"), "unknown top-level key dropped");
+assert(!serialized.includes("unknown_request_key"), "unknown request key dropped");
+assert(!serialized.includes("unknown_frame_key"), "unknown frame key dropped");
+assert(!serialized.includes(JWT_P1.slice(0, 12)), "JWT absent from allowlisted event");
+assert(!serialized.includes(PHONE_SPEC), "phone specimen absent from event");
+assert(!serialized.includes(ID_SPEC), "SA id specimen absent from event");
+assert(serialized.includes('"lineno":42'), "frame lineno preserved");
+assert(serialized.includes('"colno":7'), "frame colno preserved");
+assert(serialized.includes('"method":"GET"'), "request method preserved");
+assert(serialized.includes("analyze.js"), "ordinary stack .js filename kept");
 
 const srcJs = require("node:fs").readFileSync(
   path.join(root, "static/js/sentry_browser.js"),

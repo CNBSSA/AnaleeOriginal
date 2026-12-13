@@ -37,11 +37,26 @@
   var ORDINARY_SOURCE_FILE_RE =
     /^[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i;
 
+  function isOrdinarySourceBasename(seg) {
+    return !!(seg && ORDINARY_SOURCE_FILE_RE.test(seg));
+  }
+
+  function safePercentDecode(seg) {
+    if (!seg || typeof seg !== "string") {
+      return seg;
+    }
+    try {
+      return decodeURIComponent(seg.replace(/\+/g, " "));
+    } catch (_e) {
+      return seg;
+    }
+  }
+
   function segmentIsDottedToken(seg) {
-    if (!seg || ORDINARY_SOURCE_FILE_RE.test(seg)) {
+    if (!seg) {
       return false;
     }
-    if (seg.indexOf(".") === -1 || !/^[A-Za-z0-9_.+-]+$/.test(seg)) {
+    if (seg.indexOf(".") === -1 || !/^[A-Za-z0-9_.+\-=]+$/.test(seg)) {
       return false;
     }
     var parts = seg.split(".");
@@ -97,16 +112,33 @@
     ) {
       return true;
     }
-    if (ORDINARY_SOURCE_FILE_RE.test(seg)) {
+    if (isOrdinarySourceBasename(seg)) {
       return false;
+    }
+    return segmentLooksSensitiveStrict(seg);
+  }
+
+  function segmentLooksSensitiveStrict(seg) {
+    if (!seg || seg === "[token]" || seg === "[segment_redacted]") {
+      return false;
+    }
+    if (/^\d+$/.test(seg)) {
+      return true;
+    }
+    if (
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        seg,
+      )
+    ) {
+      return true;
     }
     if (segmentIsDottedToken(seg)) {
       return true;
     }
-    if (seg.length >= 24 && seg.length <= 31 && /^[A-Za-z0-9_-]+$/.test(seg)) {
+    if (seg.length >= 24 && seg.length <= 31 && /^[A-Za-z0-9_=+\-]+$/.test(seg)) {
       return true;
     }
-    if (seg.length >= 16 && /^[A-Za-z0-9_-]+$/.test(seg)) {
+    if (seg.length >= 16 && /^[A-Za-z0-9_=+\-]+$/.test(seg)) {
       return true;
     }
     return false;
@@ -130,8 +162,11 @@
       if (parts[i] === "workspace" && i + 1 < parts.length && parts[i + 1] === "enter") {
         /* query stripped separately */
       }
-      if (parts[i] && segmentLooksSensitive(parts[i])) {
-        parts[i] = "[segment_redacted]";
+      if (parts[i]) {
+        var decodedPathSeg = safePercentDecode(parts[i]);
+        if (segmentLooksSensitive(decodedPathSeg) || segmentLooksSensitive(parts[i])) {
+          parts[i] = "[segment_redacted]";
+        }
       }
     }
     return parts.join("/");
@@ -174,10 +209,19 @@
       if (parts[i] === "reset" && i + 1 < parts.length && parts[i + 1]) {
         parts[i + 1] = "[token]";
       }
-      if (ORDINARY_SOURCE_FILE_RE.test(parts[i])) {
+      var decodedStackSeg = safePercentDecode(parts[i]);
+      if (
+        isOrdinarySourceBasename(decodedStackSeg) ||
+        isOrdinarySourceBasename(parts[i])
+      ) {
         continue;
       }
-      if (segmentIsDottedToken(parts[i]) || segmentLooksSensitive(parts[i])) {
+      if (
+        segmentIsDottedToken(decodedStackSeg) ||
+        segmentLooksSensitiveStrict(decodedStackSeg) ||
+        segmentIsDottedToken(parts[i]) ||
+        segmentLooksSensitiveStrict(parts[i])
+      ) {
         parts[i] = "[segment_redacted]";
       }
     }
@@ -251,75 +295,183 @@
     return message;
   }
 
+  function scrubStringField(val) {
+    if (val == null) {
+      return val;
+    }
+    return scrubMessageRedactsEmail(String(val));
+  }
+
+  function pickAllowedContexts(contexts) {
+    if (!contexts || typeof contexts !== "object") {
+      return undefined;
+    }
+    var allowCtx = { browser: true, os: true, device: true };
+    var out = {};
+    Object.keys(contexts).forEach(function (key) {
+      if (!allowCtx[key] || !contexts[key] || typeof contexts[key] !== "object") {
+        return;
+      }
+      var row = {};
+      Object.keys(contexts[key]).forEach(function (field) {
+        var v = contexts[key][field];
+        if (typeof v === "string") {
+          row[field] = scrubStringField(v);
+        } else if (typeof v === "number" || typeof v === "boolean") {
+          row[field] = v;
+        }
+      });
+      if (Object.keys(row).length) {
+        out[key] = row;
+      }
+    });
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  function pickAllowedRequest(request) {
+    if (!request || typeof request !== "object") {
+      return undefined;
+    }
+    var out = {};
+    if (typeof request.method === "string") {
+      out.method = request.method;
+    }
+    if (request.url) {
+      out.url = originAndPathOnly(String(request.url));
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  function pickAllowedFrame(frame) {
+    if (!frame || typeof frame !== "object") {
+      return undefined;
+    }
+    var out = {};
+    if (frame.filename != null) {
+      out.filename = scrubStackFramePath(String(frame.filename));
+    }
+    if (frame.abs_path != null) {
+      out.abs_path = scrubStackFramePath(String(frame.abs_path));
+    }
+    if (frame.function != null) {
+      out.function = scrubStringField(frame.function);
+    }
+    if (frame.module != null) {
+      out.module = scrubStringField(frame.module);
+    }
+    if (frame.lineno != null) {
+      out.lineno = frame.lineno;
+    }
+    if (frame.colno != null) {
+      out.colno = frame.colno;
+    }
+    if (frame.in_app != null) {
+      out.in_app = frame.in_app;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  function pickAllowedExceptionValues(values) {
+    if (!Array.isArray(values)) {
+      return undefined;
+    }
+    var out = [];
+    values.forEach(function (val) {
+      if (!val || typeof val !== "object") {
+        return;
+      }
+      var row = {};
+      if (val.type != null) {
+        row.type = scrubStringField(val.type);
+      }
+      if (val.value != null) {
+        row.value = scrubStringField(val.value);
+      }
+      if (val.mechanism && typeof val.mechanism === "object") {
+        var mech = {};
+        if (val.mechanism.type != null) {
+          mech.type = scrubStringField(val.mechanism.type);
+        }
+        if (val.mechanism.handled !== undefined) {
+          mech.handled = val.mechanism.handled;
+        }
+        if (Object.keys(mech).length) {
+          row.mechanism = mech;
+        }
+      }
+      if (val.stacktrace && Array.isArray(val.stacktrace.frames)) {
+        var frames = [];
+        val.stacktrace.frames.forEach(function (frame) {
+          var picked = pickAllowedFrame(frame);
+          if (picked) {
+            frames.push(picked);
+          }
+        });
+        if (frames.length) {
+          row.stacktrace = { frames: frames };
+        }
+      }
+      if (Object.keys(row).length) {
+        out.push(row);
+      }
+    });
+    return out.length ? out : undefined;
+  }
+
   function scrubEvent(event) {
     if (!event || typeof event !== "object") {
       return event;
     }
-    delete event.user;
-    delete event.breadcrumbs;
-    delete event.tags;
-    delete event.extra;
-    if (event.culprit) {
-      if (typeof event.culprit === "string") {
-        event.culprit = scrubMessageRedactsEmail(
-          scrubPathSegments(String(event.culprit)),
-        );
-      } else {
-        delete event.culprit;
+    var out = {};
+    if (event.event_id != null) {
+      out.event_id = event.event_id;
+    }
+    if (event.timestamp != null) {
+      out.timestamp = event.timestamp;
+    }
+    if (event.platform != null) {
+      out.platform = event.platform;
+    }
+    if (event.level != null) {
+      out.level = event.level;
+    }
+    if (event.logger != null) {
+      out.logger = scrubStringField(event.logger);
+    }
+    if (event.release != null) {
+      out.release = scrubStringField(event.release);
+    }
+    if (event.environment != null) {
+      out.environment = scrubStringField(event.environment);
+    }
+    if (event.transaction != null) {
+      out.transaction = originAndPathOnly(String(event.transaction));
+    }
+    if (typeof event.culprit === "string") {
+      out.culprit = scrubStringField(scrubPathSegments(event.culprit));
+    }
+    if (event.message !== undefined) {
+      out.message = scrubMessageValue(
+        typeof event.message === "object" && event.message
+          ? JSON.parse(JSON.stringify(event.message))
+          : event.message,
+      );
+    }
+    var req = pickAllowedRequest(event.request);
+    if (req) {
+      out.request = req;
+    }
+    var ctx = pickAllowedContexts(event.contexts);
+    if (ctx) {
+      out.contexts = ctx;
+    }
+    if (event.exception && typeof event.exception === "object") {
+      var vals = pickAllowedExceptionValues(event.exception.values);
+      if (vals) {
+        out.exception = { values: vals };
       }
     }
-    if (event.request) {
-      delete event.request.cookies;
-      delete event.request.headers;
-      delete event.request.data;
-      delete event.request.env;
-      if (event.request.url) {
-        event.request.url = originAndPathOnly(event.request.url);
-      }
-      if (event.request.query_string) {
-        delete event.request.query_string;
-      }
-    }
-    if (event.transaction) {
-      event.transaction = originAndPathOnly(String(event.transaction));
-    }
-    if (event.contexts && event.contexts.trace && event.contexts.trace.data) {
-      delete event.contexts.trace.data;
-    }
-    if (event.exception && event.exception.values) {
-      event.exception.values.forEach(function (val) {
-        if (val.type) {
-          val.type = scrubMessageRedactsEmail(String(val.type));
-        }
-        if (val.value) {
-          val.value = scrubMessageRedactsEmail(val.value);
-        }
-        if (val.stacktrace && val.stacktrace.frames) {
-          val.stacktrace.frames.forEach(function (frame) {
-            if (frame.filename) {
-              frame.filename = scrubStackFramePath(frame.filename);
-            }
-            if (frame.abs_path) {
-              frame.abs_path = scrubStackFramePath(frame.abs_path);
-            }
-            if (frame.function) {
-              frame.function = scrubMessageRedactsEmail(String(frame.function));
-            }
-            if (frame.module) {
-              frame.module = scrubMessageRedactsEmail(String(frame.module));
-            }
-            delete frame.context_line;
-            delete frame.pre_context;
-            delete frame.post_context;
-            delete frame.vars;
-          });
-        }
-      });
-    }
-    if (event.message) {
-      event.message = scrubMessageValue(event.message);
-    }
-    return event;
+    return out;
   }
 
   function isValidDsn(dsn) {

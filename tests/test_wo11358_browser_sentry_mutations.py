@@ -191,7 +191,19 @@ def test_mutation_m5_boot_init_when_disabled_config_goes_red():
 
 def test_mutation_m8_frame_context_not_deleted_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
-    mutant = src.replace("            delete frame.context_line;\n", "")
+    anchor = """    if (frame.in_app != null) {
+      out.in_app = frame.in_app;
+    }
+    return Object.keys(out).length ? out : undefined;"""
+    leaked = """    if (frame.in_app != null) {
+      out.in_app = frame.in_app;
+    }
+    if (frame.context_line != null) {
+      out.context_line = String(frame.context_line);
+    }
+    return Object.keys(out).length ? out : undefined;"""
+    mutant = src.replace(anchor, leaked, 1)
+    assert mutant != src, "M8 mutant must extend allowlisted frame shape"
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_m8.js"
     tmp.write_text(mutant, encoding="utf-8")
     try:

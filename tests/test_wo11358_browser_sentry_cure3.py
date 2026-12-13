@@ -188,25 +188,40 @@ process.exit(0);
 
 
 def test_mutation_cure3_m9_stateful_dotted_test_goes_red():
-    """RED: segmentLooksSensitive uses stateful /g DOTTED_SIGNED_TOKEN_RE.test."""
+    """RED: path loop uses stateful /g DOTTED_SIGNED_TOKEN_RE.test without lastIndex reset."""
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "if (segmentIsDottedToken(seg)) {",
-        'if (DOTTED_SIGNED_TOKEN_RE.test(seg)) {',
+        """        if (segmentLooksSensitive(decodedPathSeg) || segmentLooksSensitive(parts[i])) {
+          parts[i] = "[segment_redacted]";
+        }""",
+        """        if (DOTTED_SIGNED_TOKEN_RE.test(decodedPathSeg)) {
+          parts[i] = "[segment_redacted]";
+        }""",
         1,
     )
+    assert mutant != src
     assert _run_cure3_check_on_js(mutant, 9) == 9, "M9 must RED when /g test bleeds lastIndex"
     assert _run_cure3_check_on_js(src, 9) == 0, "M9 GREEN on shipped JS"
 
 
 def test_mutation_cure3_m11_exception_type_and_frame_fields_unscrubbed_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
-    mutant = src.replace("        if (val.type) {\n          val.type = scrubMessageRedactsEmail(String(val.type));\n        }\n", "")
-    mutant = mutant.replace(
-        "            if (frame.function) {\n              frame.function = scrubMessageRedactsEmail(String(frame.function));\n            }\n"
-        "            if (frame.module) {\n              frame.module = scrubMessageRedactsEmail(String(frame.module));\n            }\n",
-        "",
+    mutant = src.replace(
+        "        row.type = scrubStringField(val.type);",
+        "        row.type = String(val.type);",
+        1,
     )
+    mutant = mutant.replace(
+        "      out.function = scrubStringField(frame.function);",
+        "      out.function = String(frame.function);",
+        1,
+    )
+    mutant = mutant.replace(
+        "      out.module = scrubStringField(frame.module);",
+        "      out.module = String(frame.module);",
+        1,
+    )
+    assert mutant != src
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure3_m11.js"
     tmp.write_text(mutant, encoding="utf-8")
     try:
