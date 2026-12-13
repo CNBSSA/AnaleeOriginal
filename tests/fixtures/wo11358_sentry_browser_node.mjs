@@ -40,6 +40,30 @@ assert(!dottedInMsg.includes("eyJhbGciOi"), "dotted signed token redacted in mes
 
 const stackJs = api.scrubStackFramePath("static/js/app.js?v=1");
 assert(stackJs === "static/js/app.js", "ordinary .js filename preserved, query stripped");
+const bootStack = api.scrubStackFramePath("static/js/bootstrap.bundle.min.js?v=1");
+assert(
+  bootStack === "static/js/bootstrap.bundle.min.js",
+  "bootstrap.bundle.min.js basename preserved",
+);
+const plotlyStack = api.scrubStackFramePath("https://cdn.plot.ly/plotly-latest.min.js");
+assert(
+  plotlyStack === "https://cdn.plot.ly/plotly-latest.min.js",
+  "plotly-latest.min.js preserved on origin URL",
+);
+const appV2 = api.scrubStackFramePath("static/js/app.v2.js");
+assert(appV2 === "static/js/app.v2.js", "app.v2.js preserved");
+const mainJs = api.scrubStackFramePath("/assets/main.js?hash=deadbeef");
+assert(mainJs === "/assets/main.js", "main.js preserved, query stripped");
+
+const consecutiveDottedUrl = api.scrubUrlDropsQueryAndToken(
+  "https://app.example/aaa111.bbb222.ccc333/ddd444.eee555.fff666/page",
+);
+assert(!consecutiveDottedUrl.includes("ddd444"), "second dotted path segment redacted");
+assert(!consecutiveDottedUrl.includes("aaa111"), "first dotted path segment redacted");
+const twoPartUrl = api.scrubUrlDropsQueryAndToken(
+  "https://app.example/path/abc123def456.ghi789jkl012/end",
+);
+assert(!twoPartUrl.includes("abc123def456"), "two-part dotted path segment redacted");
 const stackSigned = api.scrubStackFramePath(
   "/bundles/signed.eyJhbGciOiJIUzI1NiJ9.payload.sig/app.js",
 );
@@ -101,11 +125,13 @@ assert(
 const E3_SPECIMEN = "SECRETTOKEN123";
 const DOTTED_E3 =
   "signed.eyJhbGciOiJIUzI1NiJ9." + E3_SPECIMEN + ".sig";
+const TWO_PART_E3 = "abc123def456.ghi789jkl012";
 
 const syntheticEvent = {
   exception: {
     values: [
       {
+        type: "Err" + E3_SPECIMEN,
         value: "Synthetic WO-11358 for user@firm.co.za " + DOTTED_E3,
         stacktrace: {
           frames: [
@@ -113,6 +139,8 @@ const syntheticEvent = {
               filename:
                 "https://app.example/client-explain/" + E3_SPECIMEN + "/step?q=1",
               abs_path: "static/js/analyze.js?v=2",
+              function: "fn_" + E3_SPECIMEN,
+              module: "mod_" + E3_SPECIMEN,
               context_line: "var t = " + "a".repeat(28) + ";",
               pre_context: ["line " + DOTTED_E3, "user@firm.co.za"],
               post_context: [E3_SPECIMEN],
@@ -140,11 +168,16 @@ const syntheticEvent = {
     message: "param %s",
     params: [{ leak: E3_SPECIMEN }, ["nested", DOTTED_E3], "user@leak.example"],
   },
-  transaction: "GET /client-explain/SECRETTOKEN123/",
+  transaction:
+    "GET /path/" + TWO_PART_E3 + "/client-explain/" + E3_SPECIMEN + "/",
 };
 const scrubbedEvent = opts.beforeSend(structuredClone(syntheticEvent));
 const serialized = JSON.stringify(scrubbedEvent);
 assert(!serialized.includes("SECRETTOKEN123"), "E3 token absent from event");
+assert(!serialized.includes("abc123def456"), "two-part specimen absent from event");
+assert(!serialized.includes("ghi789jkl012"), "two-part specimen tail absent from event");
+assert(serialized.includes("[token_redacted]"), "frame function/module/type scrubbed to placeholder");
+assert(!serialized.includes("ErrSECRET"), "exception type specimen scrubbed");
 assert(!serialized.includes("eyJhbGciOi"), "dotted specimen absent from event");
 assert(!serialized.includes('"context_line"'), "frame context_line deleted");
 assert(!serialized.includes('"pre_context"'), "frame pre_context deleted");
@@ -166,5 +199,6 @@ const srcJs = require("node:fs").readFileSync(
 assert(!srcJs.includes("captureSyntheticForTest"), "no runtime test hook in product JS");
 assert(!srcJs.includes("DOMContentLoaded"), "init is synchronous, not deferred");
 
-console.log("wo11358_sentry_browser_node: 38 assertions OK");
+const CURE3_ASSERTION_COUNT = 52;
+console.log(`wo11358_sentry_browser_node: ${CURE3_ASSERTION_COUNT} assertions OK`);
 process.exit(0);

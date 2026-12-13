@@ -32,9 +32,51 @@
   /** itsdangerous/JWT-shaped tokens with short dotted segments (each part may be <24 chars). */
   var DOTTED_SIGNED_TOKEN_RE =
     /(?:[A-Za-z0-9_-]{1,23}\.){2,}[A-Za-z0-9_-]{1,23}/g;
+  /** Non-global: safe for .test() on a single segment without lastIndex bleed. */
+  var DOTTED_SIGNED_TOKEN_TEST_RE =
+    /(?:[A-Za-z0-9_-]{1,23}\.){2,}[A-Za-z0-9_-]{1,23}/;
+  var DOTTED_TWO_PART_TOKEN_TEST_RE = /^[A-Za-z0-9_-]{6,23}\.[A-Za-z0-9_-]{6,23}$/;
+  var DOTTED_TWO_PART_TOKEN_INLINE_RE =
+    /[A-Za-z0-9_-]{6,23}\.[A-Za-z0-9_-]{6,23}/g;
 
   var ORDINARY_SOURCE_FILE_RE =
     /^[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i;
+
+  function twoPartSegmentLooksLikeToken(seg) {
+    if (!DOTTED_TWO_PART_TOKEN_TEST_RE.test(seg)) {
+      return false;
+    }
+    var halves = seg.split(".");
+    if (halves.length !== 2) {
+      return false;
+    }
+    return (
+      /[A-Za-z]/.test(halves[0]) &&
+      /\d/.test(halves[0]) &&
+      /[A-Za-z]/.test(halves[1]) &&
+      /\d/.test(halves[1])
+    );
+  }
+
+  function segmentIsDottedToken(seg) {
+    if (!seg || ORDINARY_SOURCE_FILE_RE.test(seg)) {
+      return false;
+    }
+    if (DOTTED_SIGNED_TOKEN_TEST_RE.test(seg)) {
+      return true;
+    }
+    return twoPartSegmentLooksLikeToken(seg);
+  }
+
+  function inlineTwoPartTokenReplacer(m) {
+    if (ORDINARY_SOURCE_FILE_RE.test(m)) {
+      return m;
+    }
+    if (twoPartSegmentLooksLikeToken(m)) {
+      return "[token_redacted]";
+    }
+    return m;
+  }
 
   function redactTokenish(text) {
     if (!text || typeof text !== "string") {
@@ -46,6 +88,7 @@
       .replace(UUID_RE, "[id_redacted]")
       .replace(PHONE_RE, "[phone_redacted]")
       .replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]")
+      .replace(DOTTED_TWO_PART_TOKEN_INLINE_RE, inlineTwoPartTokenReplacer)
       .replace(TOKENISH_RE, "[token_redacted]")
       .replace(SHORT_URLSAFE_SECRET_RE, function (m) {
         if (/[A-Za-z]/.test(m) && /\d/.test(m)) {
@@ -73,7 +116,7 @@
       return false;
     }
     if (seg.indexOf(".") !== -1 && /^[A-Za-z0-9_.+-]+$/.test(seg) && seg.length >= 6) {
-      if (DOTTED_SIGNED_TOKEN_RE.test(seg)) {
+      if (segmentIsDottedToken(seg)) {
         return true;
       }
       return false;
@@ -149,9 +192,10 @@
       if (parts[i] === "reset" && i + 1 < parts.length && parts[i + 1]) {
         parts[i + 1] = "[token]";
       }
-      if (DOTTED_SIGNED_TOKEN_RE.test(parts[i])) {
-        parts[i] = "[segment_redacted]";
-      } else if (segmentLooksSensitive(parts[i])) {
+      if (ORDINARY_SOURCE_FILE_RE.test(parts[i])) {
+        continue;
+      }
+      if (segmentIsDottedToken(parts[i]) || segmentLooksSensitive(parts[i])) {
         parts[i] = "[segment_redacted]";
       }
     }
@@ -262,6 +306,9 @@
     }
     if (event.exception && event.exception.values) {
       event.exception.values.forEach(function (val) {
+        if (val.type) {
+          val.type = scrubMessageRedactsEmail(String(val.type));
+        }
         if (val.value) {
           val.value = scrubMessageRedactsEmail(val.value);
         }
@@ -272,6 +319,12 @@
             }
             if (frame.abs_path) {
               frame.abs_path = scrubStackFramePath(frame.abs_path);
+            }
+            if (frame.function) {
+              frame.function = scrubMessageRedactsEmail(String(frame.function));
+            }
+            if (frame.module) {
+              frame.module = scrubMessageRedactsEmail(String(frame.module));
             }
             delete frame.context_line;
             delete frame.pre_context;

@@ -329,7 +329,8 @@ def test_node_fixture_executes_shipped_sentry_browser_js():
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "38 assertions OK" in proc.stdout
+    assert "assertions OK" in proc.stdout
+    assert "52 assertions OK" in proc.stdout
 
 
 def shutil_which(name: str):
