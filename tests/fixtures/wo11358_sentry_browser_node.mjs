@@ -33,6 +33,19 @@ const dottedToken = api.scrubClientExplainPath(
 );
 assert(!dottedToken.includes("eyJhbGciOi"), "dotted signed token segment redacted");
 
+const dottedInMsg = api.scrubMessageRedactsEmail(
+  "fail token signed.eyJhbGciOiJIUzI1NiJ9.payload.sig here",
+);
+assert(!dottedInMsg.includes("eyJhbGciOi"), "dotted signed token redacted in message");
+
+const stackJs = api.scrubStackFramePath("static/js/app.js?v=1");
+assert(stackJs === "static/js/app.js", "ordinary .js filename preserved, query stripped");
+const stackSigned = api.scrubStackFramePath(
+  "/bundles/signed.eyJhbGciOiJIUzI1NiJ9.payload.sig/app.js",
+);
+assert(!stackSigned.includes("eyJhbGciOi"), "signed segment redacted in stack path");
+assert(stackSigned.includes("app.js"), "ordinary .js basename preserved");
+
 const pathScrub = api.scrubClientExplainPath("/client-explain/SECRET123/step");
 assert(pathScrub === "/client-explain/[token]/step", "client explain token segment");
 
@@ -46,6 +59,14 @@ assert(!msg.includes("user@firm.co.za"), "email redacted");
 assert(msg.includes("[email_redacted]"), "email placeholder");
 
 assert(api.isValidDsn("https://examplePublicKey@o0.ingest.sentry.io/0"), "valid https DSN");
+assert(
+  !api.isValidDsn("https://examplePublicKey@o0.ingest.sentry.io/0/"),
+  "trailing slash rejected",
+);
+assert(
+  !api.isValidDsn("https://key_with_underscore@o0.ingest.sentry.io/0"),
+  "non-alphanumeric public key rejected",
+);
 assert(!api.isValidDsn("http://examplePublicKey@o0.ingest.sentry.io/0"), "http DSN rejected");
 assert(
   !api.isValidDsn("https://pub:secret@o0.ingest.sentry.io/0"),
@@ -77,16 +98,24 @@ assert(
   "only ResizeObserver ignoreErrors",
 );
 
+const E3_SPECIMEN = "SECRETTOKEN123";
+const DOTTED_E3 =
+  "signed.eyJhbGciOiJIUzI1NiJ9." + E3_SPECIMEN + ".sig";
+
 const syntheticEvent = {
   exception: {
     values: [
       {
-        value: "Synthetic WO-11358 for user@firm.co.za",
+        value: "Synthetic WO-11358 for user@firm.co.za " + DOTTED_E3,
         stacktrace: {
           frames: [
             {
-              filename: "https://app.example/client-explain/SECRETTOKEN123/step?q=1",
+              filename:
+                "https://app.example/client-explain/" + E3_SPECIMEN + "/step?q=1",
+              abs_path: "static/js/analyze.js?v=2",
               context_line: "var t = " + "a".repeat(28) + ";",
+              pre_context: ["line " + DOTTED_E3, "user@firm.co.za"],
+              post_context: [E3_SPECIMEN],
               vars: { secret: "nope" },
             },
           ],
@@ -94,8 +123,10 @@ const syntheticEvent = {
       },
     ],
   },
+  culprit: "/client-explain/" + E3_SPECIMEN + "/" + DOTTED_E3,
   request: {
     url: "https://app.example/workspace/enter?token=abc123&financial_year=2025",
+    env: { CLIENT_EXPLAIN: E3_SPECIMEN, nested: { token: DOTTED_E3 } },
     cookies: { session: "x" },
     headers: { Authorization: "Bearer secret" },
     data: { explanation: "private" },
@@ -107,13 +138,19 @@ const syntheticEvent = {
   message: {
     formatted: "Reset " + "b".repeat(26),
     message: "param %s",
-    params: ["user@leak.example"],
+    params: [{ leak: E3_SPECIMEN }, ["nested", DOTTED_E3], "user@leak.example"],
   },
   transaction: "GET /client-explain/SECRETTOKEN123/",
 };
 const scrubbedEvent = opts.beforeSend(structuredClone(syntheticEvent));
 const serialized = JSON.stringify(scrubbedEvent);
 assert(!serialized.includes("SECRETTOKEN123"), "E3 token absent from event");
+assert(!serialized.includes("eyJhbGciOi"), "dotted specimen absent from event");
+assert(!serialized.includes('"context_line"'), "frame context_line deleted");
+assert(!serialized.includes('"pre_context"'), "frame pre_context deleted");
+assert(!serialized.includes('"post_context"'), "frame post_context deleted");
+assert(serialized.includes("analyze.js"), "ordinary stack .js filename kept");
+assert(!serialized.includes("analyze.js?v"), "query stripped from stack path");
 assert(!serialized.includes("user@firm.co.za"), "email absent");
 assert(!serialized.includes("Bearer secret"), "headers stripped");
 assert(!serialized.includes('"breadcrumbs"'), "breadcrumbs removed");
@@ -129,5 +166,5 @@ const srcJs = require("node:fs").readFileSync(
 assert(!srcJs.includes("captureSyntheticForTest"), "no runtime test hook in product JS");
 assert(!srcJs.includes("DOMContentLoaded"), "init is synchronous, not deferred");
 
-console.log("wo11358_sentry_browser_node: 25 assertions OK");
+console.log("wo11358_sentry_browser_node: 38 assertions OK");
 process.exit(0);

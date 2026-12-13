@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,16 @@ def _partial_has_hardcoded_ingest_dsn(text: str) -> bool:
     if "{{ sentry_browser | tojson }}" not in text:
         return True
     return bool(_HARDCODED_INGEST_DSN.search(text))
+
+
+def _scan_template_tree_for_hardcoded_ingest_dsn(templates_root: Path) -> list[str]:
+    """Scan the Sentry embed partial under *templates_root* for a hardcoded ingest DSN."""
+    partial = templates_root / "includes/sentry_browser.html"
+    if not partial.is_file():
+        return ["includes/sentry_browser.html"]
+    if _partial_has_hardcoded_ingest_dsn(partial.read_text(encoding="utf-8")):
+        return ["includes/sentry_browser.html"]
+    return []
 
 
 def _run_node_boot_inert(js_text: str) -> int:
@@ -178,6 +189,32 @@ def test_mutation_m5_boot_init_when_disabled_config_goes_red():
     assert _run_node_boot_inert(mutant) == 5, "M5 RED when config guard removed"
 
 
+def test_mutation_m8_frame_context_not_deleted_goes_red():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    mutant = src.replace("            delete frame.context_line;\n", "")
+    tmp = REPO_ROOT / "tests/fixtures/_wo11358_m8.js"
+    tmp.write_text(mutant, encoding="utf-8")
+    try:
+        script = f"""
+const api = require({json.dumps(str(tmp))});
+const opts = api.buildInitOptions({{ dsn: 'https://x@o0.ingest.sentry.io/0', environment: 'staging', sampleRate: 1 }});
+const ev = opts.beforeSend({{
+  exception: {{ values: [{{ stacktrace: {{ frames: [{{ context_line: 'leak' }}] }} }}] }},
+}});
+if (JSON.stringify(ev).includes('"context_line"')) process.exit(8);
+process.exit(0);
+""".strip()
+        proc = subprocess.run(
+            ["node", "-e", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 8, "M8 RED when context_line not deleted"
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def test_mutation_m7_breadcrumbs_enabled_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace('name !== "Breadcrumbs" &&', "")
@@ -206,11 +243,18 @@ process.exit(0);
 
 def test_mutation_m6_hardcoded_dsn_in_partial_refused():
     text = PARTIAL.read_text(encoding="utf-8")
-    assert not _partial_has_hardcoded_ingest_dsn(text), "M6 GREEN: partial uses tojson only"
-    mutant = text.replace(
-        "{{ sentry_browser | tojson }}",
-        '"https://leak@o0.ingest.sentry.io/0"',
+    assert _scan_template_tree_for_hardcoded_ingest_dsn(REPO_ROOT / "templates") == [], (
+        "M6 GREEN: live template tree uses tojson only"
     )
-    assert _partial_has_hardcoded_ingest_dsn(mutant), "mutant must differ from policy"
-    with pytest.raises(AssertionError):
-        assert not _partial_has_hardcoded_ingest_dsn(mutant), "M6 RED on hardcoded ingest DSN"
+    with tempfile.TemporaryDirectory(prefix="wo11358_m6_") as tmp:
+        templates_root = Path(tmp)
+        includes = templates_root / "includes"
+        includes.mkdir(parents=True)
+        mutant = text.replace(
+            "{{ sentry_browser | tojson }}",
+            '"https://leak@o0.ingest.sentry.io/0"',
+        )
+        (includes / "sentry_browser.html").write_text(mutant, encoding="utf-8")
+        assert _partial_has_hardcoded_ingest_dsn(mutant), "mutant must embed literal DSN"
+        hits = _scan_template_tree_for_hardcoded_ingest_dsn(templates_root)
+        assert hits == ["includes/sentry_browser.html"], "M6 RED: scanner flags mutant tree"

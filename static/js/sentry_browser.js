@@ -20,12 +20,21 @@
   var EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
   var URL_INLINE_RE = /https?:\/\/[^\s"'<>]+/gi;
   var TOKENISH_RE = /[A-Za-z0-9_-]{24,}/g;
+  /** Short URL-safe secrets (e.g. client-explain path tokens) — letters and digits both present. */
+  var SHORT_URLSAFE_SECRET_RE = /[A-Za-z0-9_-]{12,23}/g;
   var UUID_RE =
     /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
   var PHONE_RE = /(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)?\d{3}[\s-]?\d{4,}/g;
 
   var STRICT_DSN_RE =
-    /^https:\/\/[^:@/?#\s]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io\/\d+$/i;
+    /^https:\/\/[A-Za-z0-9]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io\/\d+$/i;
+
+  /** itsdangerous/JWT-shaped tokens with short dotted segments (each part may be <24 chars). */
+  var DOTTED_SIGNED_TOKEN_RE =
+    /(?:[A-Za-z0-9_-]{1,23}\.){2,}[A-Za-z0-9_-]{1,23}/g;
+
+  var ORDINARY_SOURCE_FILE_RE =
+    /^[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i;
 
   function redactTokenish(text) {
     if (!text || typeof text !== "string") {
@@ -36,8 +45,13 @@
       .replace(URL_INLINE_RE, "[url_redacted]")
       .replace(UUID_RE, "[id_redacted]")
       .replace(PHONE_RE, "[phone_redacted]")
-      .replace(TOKENISH_RE, function (m) {
-        return m.length >= 24 ? "[token_redacted]" : m;
+      .replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]")
+      .replace(TOKENISH_RE, "[token_redacted]")
+      .replace(SHORT_URLSAFE_SECRET_RE, function (m) {
+        if (/[A-Za-z]/.test(m) && /\d/.test(m)) {
+          return "[token_redacted]";
+        }
+        return m;
       });
   }
 
@@ -55,8 +69,14 @@
     ) {
       return true;
     }
+    if (ORDINARY_SOURCE_FILE_RE.test(seg)) {
+      return false;
+    }
     if (seg.indexOf(".") !== -1 && /^[A-Za-z0-9_.+-]+$/.test(seg) && seg.length >= 6) {
-      return true;
+      if (DOTTED_SIGNED_TOKEN_RE.test(seg)) {
+        return true;
+      }
+      return false;
     }
     if (seg.length >= 24 && seg.length <= 31 && /^[A-Za-z0-9_-]+$/.test(seg)) {
       return true;
@@ -90,6 +110,75 @@
       }
     }
     return parts.join("/");
+  }
+
+  function stripQueryAndFragment(raw) {
+    if (!raw || typeof raw !== "string") {
+      return raw;
+    }
+    return raw.split("#")[0].split("?")[0];
+  }
+
+  function scrubStackFramePath(rawPath) {
+    if (!rawPath || typeof rawPath !== "string") {
+      return rawPath;
+    }
+    var bare = stripQueryAndFragment(rawPath);
+    var pathOnly = bare;
+    var prefix = "";
+    try {
+      if (/^https?:\/\//i.test(bare)) {
+        var u = new URL(bare);
+        prefix = u.origin;
+        pathOnly = u.pathname || "";
+      }
+    } catch (_e) {
+      pathOnly = bare;
+    }
+    var parts = pathOnly.split("/");
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) {
+        continue;
+      }
+      if (parts[i] === "client-explain" && i + 1 < parts.length && parts[i + 1]) {
+        parts[i + 1] = "[token]";
+      }
+      if (parts[i] === "reset_password" && i + 1 < parts.length && parts[i + 1]) {
+        parts[i + 1] = "[token]";
+      }
+      if (parts[i] === "reset" && i + 1 < parts.length && parts[i + 1]) {
+        parts[i + 1] = "[token]";
+      }
+      if (DOTTED_SIGNED_TOKEN_RE.test(parts[i])) {
+        parts[i] = "[segment_redacted]";
+      } else if (segmentLooksSensitive(parts[i])) {
+        parts[i] = "[segment_redacted]";
+      }
+    }
+    var joined = parts.join("/");
+    if (prefix) {
+      return prefix + joined;
+    }
+    return joined;
+  }
+
+  function scrubDeepValue(value) {
+    if (typeof value === "string") {
+      return scrubMessageRedactsEmail(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map(function (item) {
+        return scrubDeepValue(item);
+      });
+    }
+    if (value && typeof value === "object") {
+      var out = {};
+      Object.keys(value).forEach(function (key) {
+        out[key] = scrubDeepValue(value[key]);
+      });
+      return out;
+    }
+    return "[redacted]";
   }
 
   function originAndPathOnly(rawUrl) {
@@ -129,10 +218,8 @@
       if (message.message) {
         message.message = scrubMessageRedactsEmail(String(message.message));
       }
-      if (Array.isArray(message.params)) {
-        message.params = message.params.map(function (p) {
-          return typeof p === "string" ? scrubMessageRedactsEmail(p) : p;
-        });
+      if (message.params !== undefined) {
+        message.params = scrubDeepValue(message.params);
       }
     }
     return message;
@@ -146,10 +233,20 @@
     delete event.breadcrumbs;
     delete event.tags;
     delete event.extra;
+    if (event.culprit) {
+      if (typeof event.culprit === "string") {
+        event.culprit = scrubMessageRedactsEmail(
+          scrubPathSegments(String(event.culprit)),
+        );
+      } else {
+        delete event.culprit;
+      }
+    }
     if (event.request) {
       delete event.request.cookies;
       delete event.request.headers;
       delete event.request.data;
+      delete event.request.env;
       if (event.request.url) {
         event.request.url = originAndPathOnly(event.request.url);
       }
@@ -171,17 +268,15 @@
         if (val.stacktrace && val.stacktrace.frames) {
           val.stacktrace.frames.forEach(function (frame) {
             if (frame.filename) {
-              frame.filename = originAndPathOnly(frame.filename);
+              frame.filename = scrubStackFramePath(frame.filename);
             }
             if (frame.abs_path) {
-              frame.abs_path = originAndPathOnly(frame.abs_path);
+              frame.abs_path = scrubStackFramePath(frame.abs_path);
             }
-            if (frame.context_line) {
-              frame.context_line = scrubMessageRedactsEmail(frame.context_line);
-            }
-            if (frame.vars) {
-              delete frame.vars;
-            }
+            delete frame.context_line;
+            delete frame.pre_context;
+            delete frame.post_context;
+            delete frame.vars;
           });
         }
       });
@@ -312,6 +407,7 @@
 
   return {
     scrubUrlDropsQueryAndToken: scrubUrlDropsQueryAndToken,
+    scrubStackFramePath: scrubStackFramePath,
     scrubClientExplainPath: scrubClientExplainPath,
     scrubMessageRedactsEmail: scrubMessageRedactsEmail,
     scrubEvent: scrubEvent,

@@ -117,6 +117,18 @@ def test_sentry_browser_inert_when_dsn_http(monkeypatch):
     assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
 
 
+def test_sentry_browser_inert_when_dsn_trailing_slash(monkeypatch):
+    monkeypatch.setenv("SENTRY_BROWSER_DSN", f"{TEST_DSN}/")
+    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
+    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+
+
+def test_sentry_browser_inert_when_dsn_public_key_not_alphanumeric(monkeypatch):
+    monkeypatch.setenv("SENTRY_BROWSER_DSN", "https://key_with_underscore@o0.ingest.sentry.io/0")
+    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
+    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+
+
 def test_sentry_browser_inert_when_dsn_has_secret(monkeypatch):
     monkeypatch.setenv(
         "SENTRY_BROWSER_DSN",
@@ -317,7 +329,7 @@ def test_node_fixture_executes_shipped_sentry_browser_js():
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "25 assertions OK" in proc.stdout
+    assert "38 assertions OK" in proc.stdout
 
 
 def shutil_which(name: str):

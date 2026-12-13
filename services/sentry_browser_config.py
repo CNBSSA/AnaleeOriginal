@@ -17,8 +17,8 @@ import re
 
 _ALLOWED_ENVIRONMENTS = frozenset({"development", "staging", "production"})
 _DSN_RE = re.compile(
-    r"^https://[^:@/?#\s]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest"
-    r"(?:\.[a-z0-9-]+)?\.sentry\.io/\d+/?$",
+    r"^https://[A-Za-z0-9]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest"
+    r"(?:\.[a-z0-9-]+)?\.sentry\.io/\d+$",
     re.IGNORECASE,
 )
 
