@@ -197,7 +197,7 @@ process.exit(10);
 def test_mutation_cure7_unbounded_ordinary_source_leaks_jwt_js_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
     start = src.index("  function isOrdinarySourceBasename(seg) {")
-    end = src.index("  function segmentContainsSensitiveContent(seg) {", start)
+    end = src.index("  function segmentWireStemForEmailCheck(seg) {", start)
     mutant = (
         src[:start]
         + """  function isOrdinarySourceBasename(seg) {

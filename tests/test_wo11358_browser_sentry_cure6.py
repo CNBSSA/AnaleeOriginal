@@ -274,6 +274,16 @@ def test_mutation_cure6_single_decode_only_leaks_double_encoded_goes_red():
 """
         + src[end:]
     )
+    mutant = mutant.replace(
+        "    var decoded = decodeSegmentForClassification(candidate);\n",
+        "    var decoded = candidate;\n",
+    ).replace(
+        "    var normalized = normalizePercentObstaclesForEmailClassification(decoded);\n",
+        "    var normalized = decoded;\n",
+    ).replace(
+        "    EMAIL_CLASSIFICATION_RE.lastIndex = 0;\n    return EMAIL_CLASSIFICATION_RE.test(normalized);",
+        "    EMAIL_RE.lastIndex = 0;\n    return EMAIL_RE.test(normalized);",
+    )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure6_m_decode.js"
     tmp.write_text(mutant, encoding="utf-8")
     double_email_seg = "user%2540leak.example"

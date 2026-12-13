@@ -178,6 +178,19 @@ if (JSON.stringify(ev).includes('fingerprint')) process.exit(6);
     assert proc_ok.returncode == 0
 
 
+def _revert_cure13_email_classification(mutant: str) -> str:
+    return mutant.replace(
+        "    var decoded = decodeSegmentForClassification(candidate);\n",
+        "    var decoded = candidate;\n",
+    ).replace(
+        "    var normalized = normalizePercentObstaclesForEmailClassification(decoded);\n",
+        "    var normalized = decoded;\n",
+    ).replace(
+        "    EMAIL_CLASSIFICATION_RE.lastIndex = 0;\n    return EMAIL_CLASSIFICATION_RE.test(normalized);",
+        "    EMAIL_RE.lastIndex = 0;\n    return EMAIL_RE.test(normalized);",
+    )
+
+
 def test_mutation_cure5_percent_decode_removed_leaks_encoded_jwt_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
@@ -190,6 +203,7 @@ def test_mutation_cure5_percent_decode_removed_leaks_encoded_jwt_goes_red():
         "      var decodedStackSeg = parts[i];\n",
         1,
     )
+    mutant = _revert_cure13_email_classification(mutant)
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure5_m_decode.js"
     tmp.write_text(mutant, encoding="utf-8")
     double_email_seg = "gate5%2540leak.example"
