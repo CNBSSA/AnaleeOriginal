@@ -247,6 +247,25 @@ def dashboard():
     )
 
 
+def _settings_page_context(user_id, form_values=None, form_error=None):
+    from utils.chart_form_choices import CHART_CATEGORIES, CHART_SUBCATEGORIES
+    return {
+        'accounts': Account.query.filter_by(user_id=user_id, is_active=True).all(),
+        'chart_categories': CHART_CATEGORIES,
+        'chart_subcategories': CHART_SUBCATEGORIES,
+        'form_values': form_values or {},
+        'form_error': form_error,
+    }
+
+
+def _duplicate_chart_link_message(link: str) -> str:
+    return (
+        f'An account with link {link} already exists on your chart of accounts. '
+        'Choose a different link, or click Edit on that account in the list below '
+        'to change its name or category.'
+    )
+
+
 @main.route('/company/switch/<int:target_user_id>', methods=['POST'])
 @login_required
 def company_switch(target_user_id):
@@ -276,8 +295,20 @@ def settings():
                 'sub_category': request.form.get('sub_category', ''),
                 'account_code': request.form.get('account_code', ''),
             }
+            link = (form_values['link'] or '').strip()
+            form_values['link'] = link
+            if Account.query.filter_by(
+                    user_id=current_user.id, link=link).first():
+                msg = _duplicate_chart_link_message(link)
+                flash(msg, 'error')
+                return render_template(
+                    'settings.html',
+                    **_settings_page_context(
+                        current_user.id, form_values, form_error=msg),
+                ), 200
+
             account = Account(
-                link=form_values['link'],
+                link=link,
                 name=form_values['name'],
                 category=form_values['category'],
                 sub_category=form_values.get('sub_category', ''),
@@ -292,21 +323,12 @@ def settings():
                 form_values = {}
             except IntegrityError:
                 db.session.rollback()
-                flash(
-                    f"An account with link {form_values['link']} already exists",
-                    'error',
-                )
-                accounts = Account.query.filter_by(
-                    user_id=current_user.id,
-                    is_active=True
-                ).all()
-                from utils.chart_form_choices import CHART_CATEGORIES, CHART_SUBCATEGORIES
+                msg = _duplicate_chart_link_message(link)
+                flash(msg, 'error')
                 return render_template(
                     'settings.html',
-                    accounts=accounts,
-                    chart_categories=CHART_CATEGORIES,
-                    chart_subcategories=CHART_SUBCATEGORIES,
-                    form_values=form_values,
+                    **_settings_page_context(
+                        current_user.id, form_values, form_error=msg),
                 ), 200
 
         # Auto-provision when user has an entity but no accounts yet (post-deploy).
@@ -321,18 +343,9 @@ def settings():
                     )
                     db.session.rollback()
 
-        accounts = Account.query.filter_by(
-            user_id=current_user.id,
-            is_active=True
-        ).all()
-
-        from utils.chart_form_choices import CHART_CATEGORIES, CHART_SUBCATEGORIES
         return render_template(
             'settings.html',
-            accounts=accounts,
-            chart_categories=CHART_CATEGORIES,
-            chart_subcategories=CHART_SUBCATEGORIES,
-            form_values=form_values,
+            **_settings_page_context(current_user.id, form_values),
         )
     except Exception as e:
         logger.exception('Error in settings route: %s', e)
