@@ -16,6 +16,53 @@ SENTRY_JS = REPO_ROOT / "static/js/sentry_browser.js"
 NODE_FIXTURE = REPO_ROOT / "tests/fixtures/wo11358_sentry_browser_node.mjs"
 ADMIN_LAYOUT = REPO_ROOT / "templates/admin/layout.html"
 PARTIAL = REPO_ROOT / "templates/includes/sentry_browser.html"
+_HARDCODED_INGEST_DSN = re.compile(
+    r"https?://[^@\s\"']+@[^/\"\s]+\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io",
+    re.IGNORECASE,
+)
+
+
+def _partial_has_hardcoded_ingest_dsn(text: str) -> bool:
+    """True when partial embeds a literal ingest DSN (refused)."""
+    if "{{ sentry_browser | tojson }}" not in text:
+        return True
+    return bool(_HARDCODED_INGEST_DSN.search(text))
+
+
+def _run_node_boot_inert(js_text: str) -> int:
+    tmp = REPO_ROOT / "tests/fixtures/_wo11358_mutation_boot_tmp.js"
+    tmp.write_text(js_text, encoding="utf-8")
+    try:
+        script = f"""
+global.document = {{
+  getElementById: () => ({{
+    textContent: JSON.stringify({{
+      enabled: true,
+      dsn: '',
+      environment: 'staging',
+      sampleRate: 1,
+    }}),
+  }}),
+}};
+let initCalls = 0;
+global.Sentry = {{
+  init: () => {{ initCalls += 1; }},
+  inboundFiltersIntegration: (cfg) => ({{ name: 'InboundFilters', __cfg: cfg }}),
+}};
+const api = require({json.dumps(str(tmp))});
+api.bootFromDom(globalThis);
+if (initCalls !== 0) process.exit(5);
+process.exit(0);
+""".strip()
+        proc = subprocess.run(
+            ["node", "-e", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+        return proc.returncode
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _run_node_on_js(js_text: str) -> subprocess.CompletedProcess:
@@ -120,10 +167,15 @@ def test_mutation_m4_admin_embedder_dropped_goes_red(canary_app, monkeypatch):
     assert 'name="analee-sentry-browser"' in html_ok, "M4 GREEN when embedder restored"
 
 
-def test_mutation_m5_init_when_dsn_empty_inert(monkeypatch):
-    monkeypatch.delenv("SENTRY_BROWSER_DSN", raising=False)
-    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
-    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+def test_mutation_m5_boot_init_when_disabled_config_goes_red():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    mutant = src.replace(
+        "      if (!isValidRuntimeConfig(config)) {\n        return;\n      }\n",
+        "",
+    )
+    assert mutant != src, "M5 mutant must change shipped JS"
+    assert _run_node_boot_inert(src) == 0, "M5 GREEN: invalid runtime config must not init"
+    assert _run_node_boot_inert(mutant) == 5, "M5 RED when config guard removed"
 
 
 def test_mutation_m7_breadcrumbs_enabled_goes_red():
@@ -154,10 +206,11 @@ process.exit(0);
 
 def test_mutation_m6_hardcoded_dsn_in_partial_refused():
     text = PARTIAL.read_text(encoding="utf-8")
-    assert not re.search(r"@[^/]+\.ingest\.sentry\.io", text)
+    assert not _partial_has_hardcoded_ingest_dsn(text), "M6 GREEN: partial uses tojson only"
     mutant = text.replace(
         "{{ sentry_browser | tojson }}",
         '"https://leak@o0.ingest.sentry.io/0"',
     )
-    assert re.search(r"ingest\.sentry\.io", mutant)
-    assert not re.search(r"@[^/]+\.ingest\.sentry\.io", text)
+    assert _partial_has_hardcoded_ingest_dsn(mutant), "mutant must differ from policy"
+    with pytest.raises(AssertionError):
+        assert not _partial_has_hardcoded_ingest_dsn(mutant), "M6 RED on hardcoded ingest DSN"

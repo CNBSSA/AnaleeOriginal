@@ -11,12 +11,14 @@ Future CSP (not added here): allow ``script-src`` / ``connect-src`` for
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 
 _ALLOWED_ENVIRONMENTS = frozenset({"development", "staging", "production"})
 _DSN_RE = re.compile(
-    r"^https?://[^@\s]+@[^/\s]+\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io/\d+/?$",
+    r"^https://[^:@/?#\s]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest"
+    r"(?:\.[a-z0-9-]+)?\.sentry\.io/\d+/?$",
     re.IGNORECASE,
 )
 
@@ -28,7 +30,7 @@ def _parse_sample_rate(raw: str | None) -> float | None:
         value = float(str(raw).strip())
     except ValueError:
         return None
-    if value < 0.0 or value > 1.0:
+    if not math.isfinite(value) or value < 0.0 or value > 1.0:
         return None
     return value
 

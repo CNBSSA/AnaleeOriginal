@@ -15,6 +15,18 @@ from services.sentry_browser_config import sentry_browser_template_context
 
 pytest.importorskip("flask_sqlalchemy")
 
+
+@pytest.fixture(autouse=True)
+def _wo11358_clear_browser_sentry_env(monkeypatch):
+    for name in (
+        "SENTRY_BROWSER_DSN",
+        "SENTRY_BROWSER_ENVIRONMENT",
+        "SENTRY_BROWSER_SAMPLE_RATE",
+        "SENTRY_BROWSER_RELEASE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SENTRY_JS = REPO_ROOT / "static/js/sentry_browser.js"
 NODE_FIXTURE = REPO_ROOT / "tests/fixtures/wo11358_sentry_browser_node.mjs"
@@ -92,6 +104,28 @@ def test_sentry_browser_inert_when_sample_rate_invalid(monkeypatch):
     assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
 
 
+def test_sentry_browser_inert_when_sample_rate_nan(monkeypatch):
+    monkeypatch.setenv("SENTRY_BROWSER_DSN", TEST_DSN)
+    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
+    monkeypatch.setenv("SENTRY_BROWSER_SAMPLE_RATE", "nan")
+    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+
+
+def test_sentry_browser_inert_when_dsn_http(monkeypatch):
+    monkeypatch.setenv("SENTRY_BROWSER_DSN", "http://examplePublicKey@o0.ingest.sentry.io/0")
+    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
+    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+
+
+def test_sentry_browser_inert_when_dsn_has_secret(monkeypatch):
+    monkeypatch.setenv(
+        "SENTRY_BROWSER_DSN",
+        "https://publickey:secretkey@o0.ingest.sentry.io/0",
+    )
+    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
+    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+
+
 def test_sentry_browser_enabled_with_valid_env(monkeypatch):
     _enable_browser_sentry(monkeypatch)
     ctx = sentry_browser_template_context()["sentry_browser"]
@@ -152,6 +186,26 @@ def test_email_template_excludes_browser_sentry():
 def test_pdf_template_excludes_browser_sentry():
     html = (REPO_ROOT / "templates/pdf_templates/forecast_pdf.html").read_text(encoding="utf-8")
     assert "sentry_browser" not in html
+
+
+@pytest.mark.parametrize(
+    "template_path",
+    (
+        "templates/base.html",
+        "templates/admin/layout.html",
+        "templates/client_explain/base_mobile.html",
+    ),
+)
+def test_e1_e2_e3_embedders_include_sentry_partial(template_path):
+    text = (REPO_ROOT / template_path).read_text(encoding="utf-8")
+    assert "includes/sentry_browser.html" in text
+
+
+def test_shipped_sentry_js_inits_synchronously_not_on_domcontentloaded():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    assert "captureSyntheticForTest" not in src
+    assert "DOMContentLoaded" not in src
+    assert "api.bootFromDom(root)" in src
 
 
 def test_no_hardcoded_ingest_dsn_in_product_templates():
@@ -263,7 +317,7 @@ def test_node_fixture_executes_shipped_sentry_browser_js():
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "9 assertions OK" in proc.stdout
+    assert "25 assertions OK" in proc.stdout
 
 
 def shutil_which(name: str):

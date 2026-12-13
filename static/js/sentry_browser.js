@@ -8,12 +8,10 @@
     module.exports = api;
   } else {
     root.AnaleeSentryBrowser = api;
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", function () {
-        api.bootFromDom(root);
-      });
-    } else {
+    try {
       api.bootFromDom(root);
+    } catch (_bootErr) {
+      /* CDN/init must never break the page */
     }
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
@@ -26,8 +24,8 @@
     /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
   var PHONE_RE = /(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)?\d{3}[\s-]?\d{4,}/g;
 
-  var SENSITIVE_QUERY_KEYS =
-    /^(token|access_token|code|state|session|reset_token|password|secret|csrf)$/i;
+  var STRICT_DSN_RE =
+    /^https:\/\/[^:@/?#\s]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io\/\d+$/i;
 
   function redactTokenish(text) {
     if (!text || typeof text !== "string") {
@@ -39,8 +37,34 @@
       .replace(UUID_RE, "[id_redacted]")
       .replace(PHONE_RE, "[phone_redacted]")
       .replace(TOKENISH_RE, function (m) {
-        return m.length >= 32 ? "[token_redacted]" : m;
+        return m.length >= 24 ? "[token_redacted]" : m;
       });
+  }
+
+  function segmentLooksSensitive(seg) {
+    if (!seg || seg === "[token]" || seg === "[segment_redacted]") {
+      return false;
+    }
+    if (/^\d+$/.test(seg)) {
+      return true;
+    }
+    if (
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        seg,
+      )
+    ) {
+      return true;
+    }
+    if (seg.indexOf(".") !== -1 && /^[A-Za-z0-9_.+-]+$/.test(seg) && seg.length >= 6) {
+      return true;
+    }
+    if (seg.length >= 24 && seg.length <= 31 && /^[A-Za-z0-9_-]+$/.test(seg)) {
+      return true;
+    }
+    if (seg.length >= 16 && /^[A-Za-z0-9_-]+$/.test(seg)) {
+      return true;
+    }
+    return false;
   }
 
   function scrubPathSegments(path) {
@@ -52,17 +76,17 @@
       if (parts[i] === "client-explain" && i + 1 < parts.length && parts[i + 1]) {
         parts[i + 1] = "[token]";
       }
-      if (parts[i] === "workspace" && parts[i + 1] === "enter") {
+      if (parts[i] === "reset_password" && i + 1 < parts.length && parts[i + 1]) {
+        parts[i + 1] = "[token]";
+      }
+      if (parts[i] === "reset" && i + 1 < parts.length && parts[i + 1]) {
+        parts[i + 1] = "[token]";
+      }
+      if (parts[i] === "workspace" && i + 1 < parts.length && parts[i + 1] === "enter") {
         /* query stripped separately */
       }
-      if (parts[i] && parts[i] !== "[token]") {
-        var seg = parts[i];
-        var uuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-          seg,
-        );
-        if (uuidLike || (seg.length >= 16 && /^[A-Za-z0-9_-]+$/.test(seg))) {
-          parts[i] = "[segment_redacted]";
-        }
+      if (parts[i] && segmentLooksSensitive(parts[i])) {
+        parts[i] = "[segment_redacted]";
       }
     }
     return parts.join("/");
@@ -75,7 +99,6 @@
     try {
       var u = new URL(rawUrl, "https://placeholder.invalid");
       var path = scrubPathSegments(u.pathname);
-      path = path.replace(/\/\d{5,}/g, "/[id_redacted]");
       return u.origin + path;
     } catch (_e) {
       var noHash = rawUrl.split("#")[0].split("?")[0];
@@ -88,12 +111,31 @@
   }
 
   function scrubClientExplainPath(path) {
-    var scrubbed = scrubPathSegments(path);
-    return scrubbed;
+    return scrubPathSegments(path);
   }
 
   function scrubMessageRedactsEmail(message) {
     return redactTokenish(message);
+  }
+
+  function scrubMessageValue(message) {
+    if (typeof message === "string") {
+      return scrubMessageRedactsEmail(message);
+    }
+    if (message && typeof message === "object") {
+      if (message.formatted) {
+        message.formatted = scrubMessageRedactsEmail(String(message.formatted));
+      }
+      if (message.message) {
+        message.message = scrubMessageRedactsEmail(String(message.message));
+      }
+      if (Array.isArray(message.params)) {
+        message.params = message.params.map(function (p) {
+          return typeof p === "string" ? scrubMessageRedactsEmail(p) : p;
+        });
+      }
+    }
+    return message;
   }
 
   function scrubEvent(event) {
@@ -102,6 +144,8 @@
     }
     delete event.user;
     delete event.breadcrumbs;
+    delete event.tags;
+    delete event.extra;
     if (event.request) {
       delete event.request.cookies;
       delete event.request.headers;
@@ -113,7 +157,6 @@
         delete event.request.query_string;
       }
     }
-    delete event.extra;
     if (event.transaction) {
       event.transaction = originAndPathOnly(String(event.transaction));
     }
@@ -133,14 +176,65 @@
             if (frame.abs_path) {
               frame.abs_path = originAndPathOnly(frame.abs_path);
             }
+            if (frame.context_line) {
+              frame.context_line = scrubMessageRedactsEmail(frame.context_line);
+            }
+            if (frame.vars) {
+              delete frame.vars;
+            }
           });
         }
       });
     }
-    if (event.message && typeof event.message === "string") {
-      event.message = scrubMessageRedactsEmail(event.message);
+    if (event.message) {
+      event.message = scrubMessageValue(event.message);
     }
     return event;
+  }
+
+  function isValidDsn(dsn) {
+    if (!dsn || typeof dsn !== "string") {
+      return false;
+    }
+    var trimmed = dsn.trim();
+    if (trimmed.indexOf("?") !== -1 || trimmed.indexOf("#") !== -1) {
+      return false;
+    }
+    if (trimmed.indexOf(":") !== -1) {
+      /* https:// — reject secret DSN public:secret@ */
+      var schemeEnd = trimmed.indexOf("://");
+      if (schemeEnd !== -1) {
+        var authAt = trimmed.indexOf("@", schemeEnd + 3);
+        if (authAt !== -1) {
+          var auth = trimmed.slice(schemeEnd + 3, authAt);
+          if (auth.indexOf(":") !== -1) {
+            return false;
+          }
+        }
+      }
+    }
+    return STRICT_DSN_RE.test(trimmed);
+  }
+
+  function isValidSampleRate(rate) {
+    return typeof rate === "number" && isFinite(rate) && rate >= 0 && rate <= 1;
+  }
+
+  function isValidRuntimeConfig(config) {
+    if (!config || config.enabled !== true) {
+      return false;
+    }
+    if (!isValidDsn(config.dsn)) {
+      return false;
+    }
+    if (!isValidSampleRate(config.sampleRate)) {
+      return false;
+    }
+    var env = config.environment;
+    if (typeof env !== "string" || !/^(development|staging|production)$/.test(env)) {
+      return false;
+    }
+    return true;
   }
 
   function buildInitOptions(config) {
@@ -155,14 +249,31 @@
       replaysSessionSampleRate: 0,
       replaysOnErrorSampleRate: 0,
       integrations: function (defaults) {
-        return defaults.filter(function (integration) {
-          var name = integration && integration.name;
-          return (
-            name !== "Breadcrumbs" &&
-            name !== "BrowserTracing" &&
-            name !== "Replay"
-          );
-        });
+        var SentryRef =
+          (typeof globalThis !== "undefined" && globalThis.Sentry) ||
+          (typeof window !== "undefined" && window.Sentry);
+        return defaults
+          .filter(function (integration) {
+            var name = integration && integration.name;
+            return (
+              name !== "Breadcrumbs" &&
+              name !== "BrowserTracing" &&
+              name !== "Replay"
+            );
+          })
+          .map(function (integration) {
+            if (
+              integration &&
+              integration.name === "InboundFilters" &&
+              SentryRef &&
+              typeof SentryRef.inboundFiltersIntegration === "function"
+            ) {
+              return SentryRef.inboundFiltersIntegration({
+                disableErrorDefaults: true,
+              });
+            }
+            return integration;
+          });
       },
       beforeSend: function (event) {
         return scrubEvent(event);
@@ -187,7 +298,7 @@
         return;
       }
       var config = JSON.parse(el.textContent);
-      if (!config || !config.enabled || !config.dsn) {
+      if (!isValidRuntimeConfig(config)) {
         return;
       }
       if (typeof global.Sentry === "undefined" || !global.Sentry.init) {
@@ -199,44 +310,6 @@
     }
   }
 
-  function captureSyntheticForTest(SentryStub, config) {
-    var opts = buildInitOptions(config);
-    var captured = null;
-    SentryStub.init = function (initOpts) {
-      captured = initOpts;
-    };
-    var event = {
-      exception: {
-        values: [
-          {
-            value: "Synthetic WO-11358 for user@firm.co.za",
-            stacktrace: {
-              frames: [
-                {
-                  filename:
-                    "https://app.example/client-explain/SECRETTOKEN123/step?q=1",
-                },
-              ],
-            },
-          },
-        ],
-      },
-      request: {
-        url: "https://app.example/workspace/enter?token=abc123&financial_year=2025",
-        cookies: { session: "x" },
-        headers: { Authorization: "Bearer secret" },
-        data: { explanation: "private" },
-      },
-      user: { email: "leak@example.com" },
-      breadcrumbs: [{ message: "unsafe" }],
-      extra: { token: "nope" },
-      transaction: "GET /client-explain/SECRETTOKEN123/",
-    };
-    var scrubbed = opts.beforeSend(event);
-    SentryStub.captureException = function () {};
-    return { initOptions: opts, scrubbedEvent: scrubbed };
-  }
-
   return {
     scrubUrlDropsQueryAndToken: scrubUrlDropsQueryAndToken,
     scrubClientExplainPath: scrubClientExplainPath,
@@ -244,6 +317,7 @@
     scrubEvent: scrubEvent,
     buildInitOptions: buildInitOptions,
     bootFromDom: bootFromDom,
-    captureSyntheticForTest: captureSyntheticForTest,
+    isValidDsn: isValidDsn,
+    isValidRuntimeConfig: isValidRuntimeConfig,
   };
 });
