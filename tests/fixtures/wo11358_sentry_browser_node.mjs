@@ -491,6 +491,48 @@ assert(
   "fractional plausible timestamp kept (cure8e)",
 );
 
+const CURE10_ENC_NODOT = "alice%40firm%2Ecom";
+const CURE10_ENC_DBL = "alice%2540firm%252Ecom";
+const CURE10_JS_24 = "twentyfourcharwordherexx.js";
+const cure10Msg = api.scrubMessageRedactsEmail("fail " + CURE10_ENC_NODOT + " end");
+assert(!cure10Msg.includes("alice"), "no-literal-dot encoded email redacted (cure10a)");
+assert(!cure10Msg.includes("%40"), "encoded @ absent after cure10a redaction");
+assert(cure10Msg.includes("[email_redacted]"), "cure10a email placeholder");
+assert(
+  api.scrubMessageRedactsEmail("pct 100%25 fine").includes("100%25"),
+  "ordinary percent encoding not destroyed (cure10a)",
+);
+const cure10Opts = api.buildInitOptions({
+  dsn: "https://example@o0.ingest.sentry.io/0",
+  environment: "staging",
+  sampleRate: 1.0,
+});
+const cure10Ev = cure10Opts.beforeSend({
+  platform: "javascript",
+  level: "error",
+  timestamp: 1730000001,
+  logger: "lg-" + CURE10_ENC_DBL,
+  message: { formatted: "x " + CURE10_ENC_NODOT },
+  exception: {
+    values: [{ value: CURE10_ENC_NODOT, mechanism: { type: CURE10_ENC_DBL } }],
+  },
+});
+const cure10Ser = JSON.stringify(cure10Ev);
+assert(!cure10Ser.includes("alice"), "encoded email absent from serialised event (cure10a)");
+assert(!cure10Ser.includes("%2540"), "double-encoded fragment absent (cure10a)");
+assert(
+  api.scrubStackFramePath("/static/" + CURE10_JS_24) === "/static/" + CURE10_JS_24,
+  "24-char alpha .js basename survives stack scrub (cure10b)",
+);
+assert(
+  api
+    .scrubUrlDropsQueryAndToken(
+      "https://app.example/static/" + CURE10_JS_24 + "/z",
+    )
+    .includes(CURE10_JS_24),
+  "24-char alpha .js survives URL path scrub (cure10b)",
+);
+
 const srcJs = require("node:fs").readFileSync(
   path.join(root, "static/js/sentry_browser.js"),
   "utf8",

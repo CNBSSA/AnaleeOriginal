@@ -38,7 +38,6 @@
     /^[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i;
   var MAX_ORDINARY_SOURCE_BASENAME_LEN = 64;
   var MAX_ORDINARY_SOURCE_PART_LEN = 32;
-  var ORDINARY_SOURCE_LONG_PART_RE = /[A-Za-z0-9_]{16,}/;
 
   var SEGMENT_EMAIL_INLINE_RE =
     /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
@@ -52,9 +51,12 @@
   /** Unix seconds through 2100-01-01 00:00:00 UTC — plausible browser error timestamps only. */
   var MAX_EVENT_TIMESTAMP = 4102444800;
 
-  /** Percent-encoded spans that bounded-decode to an email (not only %40 / literal dot). */
+  /**
+   * Percent-encoded (or @-local + encoded domain) spans — no literal dot required on the wire.
+   * Whole match is replaced when bounded decode (MAX_PERCENT_DECODE_ROUNDS) yields an email.
+   */
   var BOUNDED_ENCODED_EMAIL_CANDIDATE_RE =
-    /[A-Za-z0-9._%+-]+(?:%[0-9A-Fa-f]{2})+(?:[A-Za-z0-9._%-]|%[0-9A-Fa-f]{2})*\.[A-Za-z0-9._%-]+(?:\.[A-Za-z]{2,})?/gi;
+    /(?:[A-Za-z0-9._+-]*@[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2})+[A-Za-z0-9._%-]*)|(?:(?:[A-Za-z0-9._%+-]*%[0-9A-Fa-f]{2})+[A-Za-z0-9._%+-]*)/gi;
 
   var SA_ID_DIGIT_COUNT = 13;
   var PHONE_DIGIT_MIN = 10;
@@ -280,7 +282,7 @@
       if (!nameParts[ni] || nameParts[ni].length > MAX_ORDINARY_SOURCE_PART_LEN) {
         return false;
       }
-      if (ORDINARY_SOURCE_LONG_PART_RE.test(nameParts[ni])) {
+      if (segmentHasSensitiveLongRun(nameParts[ni])) {
         return false;
       }
     }
