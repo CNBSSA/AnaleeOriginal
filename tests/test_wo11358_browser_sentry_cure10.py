@@ -183,11 +183,11 @@ process.exit(0);
 
 
 def test_mutation_cure10_literal_dot_required_in_candidate_regex_leaks_no_dot_encoded():
-    """Removing no-literal-dot candidate arm must leak alice%40firm%2Ecom (no dot on wire)."""
+    """Encoded-@ separator in unified candidate must leak alice%40firm%2Ecom when removed."""
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "|(?:(?:[A-Za-z0-9._%+-]*%[0-9A-Fa-f]{2})+[A-Za-z0-9._%+-]*)",
-        "",
+        "(?:@|(?:%[0-9A-Fa-f]{2})+)",
+        "@",
         1,
     )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure10_m_no_dot_candidate.js"

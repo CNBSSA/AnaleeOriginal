@@ -52,11 +52,12 @@
   var MAX_EVENT_TIMESTAMP = 4102444800;
 
   /**
-   * Percent-encoded (or @-local + encoded domain) spans — no literal dot required on the wire.
-   * Whole match is replaced when bounded decode (MAX_PERCENT_DECODE_ROUNDS) yields an email.
+   * One candidate span: percent sequences allowed on both sides of a literal or encoded @.
+   * No literal dot required on the wire. Whole match redacted when bounded decode
+   * (MAX_PERCENT_DECODE_ROUNDS) yields an email.
    */
   var BOUNDED_ENCODED_EMAIL_CANDIDATE_RE =
-    /(?:[A-Za-z0-9._+-]*@[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2})+[A-Za-z0-9._%-]*)|(?:(?:[A-Za-z0-9._%+-]*%[0-9A-Fa-f]{2})+[A-Za-z0-9._%+-]*)/gi;
+    /[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+-]*)*(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+-]*)*)+/gi;
 
   var SA_ID_DIGIT_COUNT = 13;
   var PHONE_DIGIT_MIN = 10;

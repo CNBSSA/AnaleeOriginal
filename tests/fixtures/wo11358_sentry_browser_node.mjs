@@ -533,6 +533,156 @@ assert(
   "24-char alpha .js survives URL path scrub (cure10b)",
 );
 
+/* cure 11 — percent local + literal @ + encoded domain (and cross-product tails) */
+const CURE11_A = "%61lice@firm%2Ecom";
+const CURE11_B = "alice%2Bdot@firm%2Ecom";
+const CURE11_C = "alice%2Esmith@firm%2Ecom";
+const CURE11_D = "alice%5Fsmith@firm%2Ecom";
+const CURE11_E = "alice%2Dsmith@firm%2Ecom";
+const CURE11_F = "alice%252Bdot@firm%252Ecom";
+const CURE11_G = "alice@mail.firm%2Eco";
+const CURE11_H = "plain@firm%2Ecom";
+const CURE11_I = "alice%40firm%252Ecom";
+const CURE11_J = "z%40sub.mail%2Efirm%2Ecom";
+const cure11LineA = api.scrubMessageRedactsEmail("noise " + CURE11_A + " tail");
+assert(!cure11LineA.includes("alice"), "cure11 a no alice wire leak");
+assert(!cure11LineA.includes("%61lice"), "cure11 a encoded-letter local absent");
+assert(!cure11LineA.includes("%2B"), "cure11 a plus-encoding absent");
+assert(!cure11LineA.includes("%2E"), "cure11 a domain dot-encoding absent");
+assert(!cure11LineA.includes("plain@"), "cure11 a plain local literal absent");
+assert(!cure11LineA.includes("mail.firm"), "cure11 a subdomain literal absent");
+assert(cure11LineA.includes("[email_redacted]"), "cure11 a email placeholder");
+const cure11LineB = api.scrubMessageRedactsEmail("noise " + CURE11_B + " tail");
+assert(!cure11LineB.includes("alice"), "cure11 b no alice wire leak");
+assert(!cure11LineB.includes("%61lice"), "cure11 b encoded-letter local absent");
+assert(!cure11LineB.includes("%2B"), "cure11 b plus-encoding absent");
+assert(!cure11LineB.includes("%2E"), "cure11 b domain dot-encoding absent");
+assert(!cure11LineB.includes("plain@"), "cure11 b plain local literal absent");
+assert(!cure11LineB.includes("mail.firm"), "cure11 b subdomain literal absent");
+assert(cure11LineB.includes("[email_redacted]"), "cure11 b email placeholder");
+const cure11LineC = api.scrubMessageRedactsEmail("noise " + CURE11_C + " tail");
+assert(!cure11LineC.includes("alice"), "cure11 c no alice wire leak");
+assert(!cure11LineC.includes("%61lice"), "cure11 c encoded-letter local absent");
+assert(!cure11LineC.includes("%2B"), "cure11 c plus-encoding absent");
+assert(!cure11LineC.includes("%2E"), "cure11 c domain dot-encoding absent");
+assert(!cure11LineC.includes("plain@"), "cure11 c plain local literal absent");
+assert(!cure11LineC.includes("mail.firm"), "cure11 c subdomain literal absent");
+assert(cure11LineC.includes("[email_redacted]"), "cure11 c email placeholder");
+const cure11LineD = api.scrubMessageRedactsEmail("noise " + CURE11_D + " tail");
+assert(!cure11LineD.includes("alice"), "cure11 d no alice wire leak");
+assert(!cure11LineD.includes("%61lice"), "cure11 d encoded-letter local absent");
+assert(!cure11LineD.includes("%2B"), "cure11 d plus-encoding absent");
+assert(!cure11LineD.includes("%2E"), "cure11 d domain dot-encoding absent");
+assert(!cure11LineD.includes("plain@"), "cure11 d plain local literal absent");
+assert(!cure11LineD.includes("mail.firm"), "cure11 d subdomain literal absent");
+assert(cure11LineD.includes("[email_redacted]"), "cure11 d email placeholder");
+const cure11LineE = api.scrubMessageRedactsEmail("noise " + CURE11_E + " tail");
+assert(!cure11LineE.includes("alice"), "cure11 e no alice wire leak");
+assert(!cure11LineE.includes("%61lice"), "cure11 e encoded-letter local absent");
+assert(!cure11LineE.includes("%2B"), "cure11 e plus-encoding absent");
+assert(!cure11LineE.includes("%2E"), "cure11 e domain dot-encoding absent");
+assert(!cure11LineE.includes("plain@"), "cure11 e plain local literal absent");
+assert(!cure11LineE.includes("mail.firm"), "cure11 e subdomain literal absent");
+assert(cure11LineE.includes("[email_redacted]"), "cure11 e email placeholder");
+const cure11LineF = api.scrubMessageRedactsEmail("noise " + CURE11_F + " tail");
+assert(!cure11LineF.includes("alice"), "cure11 f no alice wire leak");
+assert(!cure11LineF.includes("%61lice"), "cure11 f encoded-letter local absent");
+assert(!cure11LineF.includes("%2B"), "cure11 f plus-encoding absent");
+assert(!cure11LineF.includes("%2E"), "cure11 f domain dot-encoding absent");
+assert(!cure11LineF.includes("plain@"), "cure11 f plain local literal absent");
+assert(!cure11LineF.includes("mail.firm"), "cure11 f subdomain literal absent");
+assert(cure11LineF.includes("[email_redacted]"), "cure11 f email placeholder");
+const cure11LineG = api.scrubMessageRedactsEmail("noise " + CURE11_G + " tail");
+assert(!cure11LineG.includes("alice"), "cure11 g no alice wire leak");
+assert(!cure11LineG.includes("%61lice"), "cure11 g encoded-letter local absent");
+assert(!cure11LineG.includes("%2B"), "cure11 g plus-encoding absent");
+assert(!cure11LineG.includes("%2E"), "cure11 g domain dot-encoding absent");
+assert(!cure11LineG.includes("plain@"), "cure11 g plain local literal absent");
+assert(!cure11LineG.includes("mail.firm"), "cure11 g subdomain literal absent");
+assert(cure11LineG.includes("[email_redacted]"), "cure11 g email placeholder");
+const cure11LineH = api.scrubMessageRedactsEmail("noise " + CURE11_H + " tail");
+assert(!cure11LineH.includes("alice"), "cure11 h no alice wire leak");
+assert(!cure11LineH.includes("%61lice"), "cure11 h encoded-letter local absent");
+assert(!cure11LineH.includes("%2B"), "cure11 h plus-encoding absent");
+assert(!cure11LineH.includes("%2E"), "cure11 h domain dot-encoding absent");
+assert(!cure11LineH.includes("plain@"), "cure11 h plain local literal absent");
+assert(!cure11LineH.includes("mail.firm"), "cure11 h subdomain literal absent");
+assert(cure11LineH.includes("[email_redacted]"), "cure11 h email placeholder");
+const cure11LineI = api.scrubMessageRedactsEmail("noise " + CURE11_I + " tail");
+assert(!cure11LineI.includes("alice"), "cure11 i no alice wire leak");
+assert(!cure11LineI.includes("%61lice"), "cure11 i encoded-letter local absent");
+assert(!cure11LineI.includes("%2B"), "cure11 i plus-encoding absent");
+assert(!cure11LineI.includes("%2E"), "cure11 i domain dot-encoding absent");
+assert(!cure11LineI.includes("plain@"), "cure11 i plain local literal absent");
+assert(!cure11LineI.includes("mail.firm"), "cure11 i subdomain literal absent");
+assert(cure11LineI.includes("[email_redacted]"), "cure11 i email placeholder");
+const cure11LineJ = api.scrubMessageRedactsEmail("noise " + CURE11_J + " tail");
+assert(!cure11LineJ.includes("alice"), "cure11 j no alice wire leak");
+assert(!cure11LineJ.includes("%61lice"), "cure11 j encoded-letter local absent");
+assert(!cure11LineJ.includes("%2B"), "cure11 j plus-encoding absent");
+assert(!cure11LineJ.includes("%2E"), "cure11 j domain dot-encoding absent");
+assert(!cure11LineJ.includes("plain@"), "cure11 j plain local literal absent");
+assert(!cure11LineJ.includes("mail.firm"), "cure11 j subdomain literal absent");
+assert(cure11LineJ.includes("[email_redacted]"), "cure11 j email placeholder");
+assert(
+  api.scrubMessageRedactsEmail("pct 100%25 fine").includes("100%25"),
+  "cure11 ordinary percent encoding preserved",
+);
+assert(
+  api.scrubMessageRedactsEmail("path%2Fstatic%2Fapp.js ok").includes("path%2Fstatic"),
+  "cure11 path percent segments not wholesale-destroyed",
+);
+const cure11Opts = api.buildInitOptions({
+  dsn: "https://example@o0.ingest.sentry.io/0",
+  environment: "staging",
+  sampleRate: 1.0,
+});
+const CURE11_SER_SPEC = CURE11_A;
+const CURE11_SER_DBL = CURE11_F;
+const cure11Ev = cure11Opts.beforeSend({
+  platform: "javascript",
+  level: "error",
+  timestamp: 1730000002,
+  logger: "lg-" + CURE11_SER_DBL,
+  release: "rel-" + CURE11_B,
+  message: { formatted: "m " + CURE11_SER_SPEC, params: [CURE11_E] },
+  exception: {
+    values: [
+      {
+        type: "TypeError",
+        value: CURE11_SER_SPEC,
+        mechanism: { type: CURE11_SER_DBL },
+        stacktrace: {
+          frames: [
+            {
+              filename: "static/js/analyze.js",
+              function: "run_" + CURE11_C,
+              module: "mod." + CURE11_D,
+              lineno: 4,
+              in_app: true,
+            },
+          ],
+        },
+      },
+    ],
+  },
+  contexts: {
+    browser: { name: "Chrome", version: "ctx-" + CURE11_F },
+    rogue: { secret: "drop" },
+  },
+});
+const cure11Ser = JSON.stringify(cure11Ev);
+assert(!cure11Ser.includes("alice"), "cure11 serialised event absent alice");
+assert(!cure11Ser.includes("%61lice"), "cure11 serialised event absent %61lice");
+assert(!cure11Ser.includes("%2B"), "cure11 serialised event absent %2B");
+assert(!cure11Ser.includes("%2E"), "cure11 serialised event absent %2E");
+assert(!cure11Ser.includes("%252B"), "cure11 serialised event absent %252B");
+assert(!cure11Ser.includes("%252E"), "cure11 serialised event absent %252E");
+assert(!cure11Ser.includes("plain@"), "cure11 serialised event absent plain@");
+assert(!cure11Ser.includes("mail.firm"), "cure11 serialised event absent mail.firm");
+assert(cure11Ser.includes("TypeError"), "cure11 ordinary type kept");
+assert(cure11Ser.includes("analyze.js"), "cure11 ordinary js basename kept (cure10b)");
+
 const srcJs = require("node:fs").readFileSync(
   path.join(root, "static/js/sentry_browser.js"),
   "utf8",
