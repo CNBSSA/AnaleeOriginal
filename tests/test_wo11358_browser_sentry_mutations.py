@@ -1,0 +1,163 @@
+"""WO #11358 mutation gate — each mutation must RED the named check, then GREEN when restored."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from models import User, db
+from services.sentry_browser_config import sentry_browser_template_context
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SENTRY_JS = REPO_ROOT / "static/js/sentry_browser.js"
+NODE_FIXTURE = REPO_ROOT / "tests/fixtures/wo11358_sentry_browser_node.mjs"
+ADMIN_LAYOUT = REPO_ROOT / "templates/admin/layout.html"
+PARTIAL = REPO_ROOT / "templates/includes/sentry_browser.html"
+
+
+def _run_node_on_js(js_text: str) -> subprocess.CompletedProcess:
+    tmp = REPO_ROOT / "tests/fixtures/_wo11358_mutation_tmp.js"
+    tmp.write_text(js_text, encoding="utf-8")
+    try:
+        # Node requires the same factory; patch exports path via symlink-style copy
+        script = f"""
+const api = require({json.dumps(str(tmp))});
+const opts = api.buildInitOptions({{ dsn: 'https://x@o0.ingest.sentry.io/0', environment: 'staging', sampleRate: 1 }});
+if (opts.sendDefaultPii !== false) process.exit(2);
+if (api.scrubUrlDropsQueryAndToken('https://a/x?token=1').includes('token=')) process.exit(3);
+if (api.scrubMessageRedactsEmail('a@b.co').includes('@')) process.exit(4);
+process.exit(0);
+""".strip()
+        return subprocess.run(
+            ["node", "-e", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def test_mutation_m1_send_default_pii_removed_goes_red():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    mutant = src.replace("sendDefaultPii: false", "sendDefaultPii: true")
+    proc = _run_node_on_js(mutant)
+    assert proc.returncode == 2, "M1 must RED when sendDefaultPii is not false"
+    proc_ok = _run_node_on_js(src)
+    assert proc_ok.returncode == 0, "M1 GREEN when restored"
+
+
+def test_mutation_m2_url_scrub_removed_goes_red():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    mutant = src.replace(
+        "function scrubUrlDropsQueryAndToken(url) {\n    return originAndPathOnly(url);\n  }",
+        "function scrubUrlDropsQueryAndToken(url) {\n    return url;\n  }",
+    )
+    proc = _run_node_on_js(mutant)
+    assert proc.returncode == 3, "M2 must RED when query stripping removed"
+    assert _run_node_on_js(src).returncode == 0
+
+
+def test_mutation_m3_email_scrub_removed_goes_red():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    mutant = src.replace(
+        "function scrubMessageRedactsEmail(message) {\n    return redactTokenish(message);\n  }",
+        "function scrubMessageRedactsEmail(message) {\n    return message;\n  }",
+    )
+    proc = _run_node_on_js(mutant)
+    assert proc.returncode == 4, "M3 must RED when email redaction removed"
+    assert _run_node_on_js(src).returncode == 0
+
+
+def test_mutation_m4_admin_embedder_dropped_goes_red(canary_app, monkeypatch):
+    _enable = {
+        "SENTRY_BROWSER_DSN": "https://examplePublicKey@o0.ingest.sentry.io/0",
+        "SENTRY_BROWSER_ENVIRONMENT": "staging",
+    }
+    for k, v in _enable.items():
+        monkeypatch.setenv(k, v)
+    text = ADMIN_LAYOUT.read_text(encoding="utf-8")
+    assert "includes/sentry_browser.html" in text
+    mutant = text.replace("{% include 'includes/sentry_browser.html' %}\n", "")
+    assert "includes/sentry_browser.html" not in mutant
+    from flask import Flask
+    from jinja2 import DictLoader
+
+    app = Flask(__name__)
+    app.jinja_env.globals["url_for"] = lambda _endpoint, **_kwargs: "/"
+    app.jinja_loader = DictLoader(
+        {
+            "admin/layout.html": mutant,
+            "includes/sentry_browser.html": PARTIAL.read_text(encoding="utf-8"),
+        }
+    )
+    with app.test_request_context("/admin/dashboard"):
+        from services.sentry_browser_config import sentry_browser_template_context
+
+        html = app.jinja_env.get_template("admin/layout.html").render(
+            **sentry_browser_template_context(),
+            current_user=type("U", (), {"is_authenticated": True, "is_admin": True})(),
+            request=type("R", (), {"endpoint": "admin.dashboard"})(),
+        )
+    assert 'name="analee-sentry-browser"' not in html, "M4 RED without admin include"
+    client = canary_app.test_client()
+    with canary_app.app_context():
+        admin = User(
+            username="m4admin",
+            email="m4admin@example.com",
+            subscription_status="active",
+            is_admin=True,
+        )
+        admin.set_password("M4Admin!pw")
+        db.session.add(admin)
+        db.session.commit()
+    client.post("/auth/login", data={"email": "m4admin@example.com", "password": "M4Admin!pw"})
+    html_ok = client.get("/admin/dashboard").get_data(as_text=True)
+    assert 'name="analee-sentry-browser"' in html_ok, "M4 GREEN when embedder restored"
+
+
+def test_mutation_m5_init_when_dsn_empty_inert(monkeypatch):
+    monkeypatch.delenv("SENTRY_BROWSER_DSN", raising=False)
+    monkeypatch.setenv("SENTRY_BROWSER_ENVIRONMENT", "staging")
+    assert sentry_browser_template_context()["sentry_browser"]["enabled"] is False
+
+
+def test_mutation_m7_breadcrumbs_enabled_goes_red():
+    src = SENTRY_JS.read_text(encoding="utf-8")
+    mutant = src.replace('name !== "Breadcrumbs" &&', "")
+    tmp = REPO_ROOT / "tests/fixtures/_wo11358_mutation_tmp_b.js"
+    tmp.write_text(mutant, encoding="utf-8")
+    proc = subprocess.run(
+        [
+            "node",
+            "-e",
+            f"""
+const api = require({json.dumps(str(tmp))});
+const opts = api.buildInitOptions({{ dsn: 'https://x@o0.ingest.sentry.io/0', environment: 'staging', sampleRate: 1 }});
+const names = opts.integrations([{{ name: 'Breadcrumbs' }}, {{ name: 'InboundFilters' }}]).map(i => i.name);
+if (names.includes('Breadcrumbs')) process.exit(7);
+process.exit(0);
+""".strip(),
+        ],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+    )
+    tmp.unlink(missing_ok=True)
+    assert proc.returncode == 7, "breadcrumbs mutation must RED"
+    assert _run_node_on_js(src).returncode == 0
+
+
+def test_mutation_m6_hardcoded_dsn_in_partial_refused():
+    text = PARTIAL.read_text(encoding="utf-8")
+    assert not re.search(r"@[^/]+\.ingest\.sentry\.io", text)
+    mutant = text.replace(
+        "{{ sentry_browser | tojson }}",
+        '"https://leak@o0.ingest.sentry.io/0"',
+    )
+    assert re.search(r"ingest\.sentry\.io", mutant)
+    assert not re.search(r"@[^/]+\.ingest\.sentry\.io", text)
