@@ -52,6 +52,132 @@
   /** Unix seconds through 2100-01-01 00:00:00 UTC — plausible browser error timestamps only. */
   var MAX_EVENT_TIMESTAMP = 4102444800;
 
+  var ENCODED_EMAIL_INLINE_RE =
+    /[a-zA-Z0-9._%+-]+(?:%40|%2540)+[a-zA-Z0-9._%-]+\.[a-zA-Z]{2,}/gi;
+
+  var SA_ID_DIGIT_COUNT = 13;
+  var PHONE_DIGIT_MIN = 10;
+  var PHONE_DIGIT_MAX = 15;
+  var SENSITIVE_STEM_ALNUM_TOTAL = 24;
+  var SENSITIVE_HOST_LABEL_ALNUM = 16;
+
+  function countDigits(str) {
+    if (!str) {
+      return 0;
+    }
+    var n = 0;
+    for (var di = 0; di < str.length; di++) {
+      var cc = str.charCodeAt(di);
+      if (cc >= 48 && cc <= 57) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  function segmentContainsSaIdDigitRun(seg) {
+    return /\d{13}/.test(seg);
+  }
+
+  /** Digit-total classification — separators and embedding, not per-run only (cure 8a). */
+  function segmentIsDigitHeavyPhoneOrId(seg) {
+    if (!seg || typeof seg !== "string") {
+      return false;
+    }
+    var decoded = decodeSegmentForClassification(seg);
+    var digits = countDigits(decoded);
+    if (digits === SA_ID_DIGIT_COUNT) {
+      return true;
+    }
+    if (segmentContainsSaIdDigitRun(decoded)) {
+      return true;
+    }
+    if (digits >= PHONE_DIGIT_MIN && digits <= PHONE_DIGIT_MAX) {
+      var phoneBody = decoded.replace(/[^0-9+]/g, "");
+      if (
+        /^\+/.test(phoneBody) ||
+        /^0/.test(phoneBody) ||
+        /^[\d\s\-+_().]+$/.test(decoded)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stemFailsTotalContentBound(stem) {
+    if (!stem) {
+      return true;
+    }
+    if (countDigits(stem) >= PHONE_DIGIT_MIN) {
+      return true;
+    }
+    var alnumOnly = stem.replace(/[^A-Za-z0-9]/g, "");
+    if (alnumOnly.length >= SENSITIVE_STEM_ALNUM_TOTAL) {
+      return true;
+    }
+    var chunks = stem.split(/[-.~!]+/);
+    if (chunks.length >= 2) {
+      var combined = 0;
+      for (var ci = 0; ci < chunks.length; ci++) {
+        combined += (chunks[ci] || "").replace(/[^A-Za-z0-9]/g, "").length;
+      }
+      if (combined >= SENSITIVE_STEM_ALNUM_TOTAL) {
+        return true;
+      }
+    }
+    if (segmentIsDigitHeavyPhoneOrId(stem)) {
+      return true;
+    }
+    return false;
+  }
+
+  function hostLabelLooksSensitive(label) {
+    if (!label) {
+      return false;
+    }
+    var decoded = decodeSegmentForClassification(label);
+    if (segmentIsDigitHeavyPhoneOrId(decoded)) {
+      return true;
+    }
+    if (segmentContainsSensitiveContent(decoded)) {
+      return true;
+    }
+    if (
+      decoded.length >= SENSITIVE_HOST_LABEL_ALNUM &&
+      /^[A-Za-z0-9_-]+$/.test(decoded)
+    ) {
+      return true;
+    }
+    return segmentLooksSensitiveStrict(decoded);
+  }
+
+  function scrubOriginHost(origin) {
+    if (!origin || typeof origin !== "string") {
+      return origin;
+    }
+    var m = origin.match(/^(https?:\/\/)([^/]+)/i);
+    if (!m) {
+      return origin;
+    }
+    var scheme = m[1];
+    var authority = m[2];
+    var port = "";
+    var hostname = authority;
+    var colonIdx = authority.lastIndexOf(":");
+    if (colonIdx > 0 && authority.indexOf("]") === -1) {
+      hostname = authority.slice(0, colonIdx);
+      port = authority.slice(colonIdx);
+    }
+    var labels = hostname.split(".");
+    for (var hi = 0; hi < labels.length; hi++) {
+      if (hostLabelLooksSensitive(labels[hi])) {
+        labels[hi] = "[host_redacted]";
+      }
+    }
+    return scheme + labels.join(".") + port;
+  }
+
   function isOrdinarySourceBasename(seg) {
     if (!seg || typeof seg !== "string") {
       return false;
@@ -67,6 +193,9 @@
       return false;
     }
     var stem = seg.slice(0, dot);
+    if (stemFailsTotalContentBound(stem)) {
+      return false;
+    }
     var nameParts = stem.split(".");
     for (var ni = 0; ni < nameParts.length; ni++) {
       if (!nameParts[ni] || nameParts[ni].length > MAX_ORDINARY_SOURCE_PART_LEN) {
@@ -83,10 +212,16 @@
     if (!seg || typeof seg !== "string") {
       return false;
     }
+    if (stemFailsTotalContentBound(seg)) {
+      return true;
+    }
     if (SEGMENT_EMAIL_INLINE_RE.test(seg)) {
       return true;
     }
     if (SEGMENT_PLUS_PHONE_RE.test(seg)) {
+      return true;
+    }
+    if (segmentIsDigitHeavyPhoneOrId(seg)) {
       return true;
     }
     if (SEGMENT_UUID_INLINE_RE.test(seg)) {
@@ -165,6 +300,7 @@
       return text;
     }
     return text
+      .replace(ENCODED_EMAIL_INLINE_RE, "[email_redacted]")
       .replace(EMAIL_RE, "[email_redacted]")
       .replace(URL_INLINE_RE, "[url_redacted]")
       .replace(UUID_RE, "[id_redacted]")
@@ -274,7 +410,7 @@
     try {
       if (/^https?:\/\//i.test(bare)) {
         var u = new URL(bare);
-        prefix = u.origin;
+        prefix = scrubOriginHost(u.origin);
         pathOnly = u.pathname || "";
       }
     } catch (_e) {
@@ -343,7 +479,7 @@
     try {
       var u = new URL(rawUrl, "https://placeholder.invalid");
       var path = scrubPathSegments(u.pathname);
-      return u.origin + path;
+      return scrubOriginHost(u.origin) + path;
     } catch (_e) {
       var noHash = rawUrl.split("#")[0].split("?")[0];
       return redactTokenish(scrubPathSegments(noHash));
@@ -470,8 +606,7 @@
       typeof value === "number" &&
       isFinite(value) &&
       value >= MIN_EVENT_TIMESTAMP &&
-      value <= MAX_EVENT_TIMESTAMP &&
-      value === Math.floor(value)
+      value <= MAX_EVENT_TIMESTAMP
     );
   }
 

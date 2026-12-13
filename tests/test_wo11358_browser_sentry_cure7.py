@@ -238,8 +238,8 @@ if (out.includes({json.dumps(JWT_P1[:16])})) process.exit(13);
 def test_mutation_cure7_finite_only_timestamp_leaks_id_shaped_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "      value >= MIN_EVENT_TIMESTAMP &&\n      value <= MAX_EVENT_TIMESTAMP &&\n      value === Math.floor(value)",
-        "true",
+        "      value >= MIN_EVENT_TIMESTAMP &&\n      value <= MAX_EVENT_TIMESTAMP\n    );",
+        "true\n    );",
         1,
     )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure7_m_timestamp.js"

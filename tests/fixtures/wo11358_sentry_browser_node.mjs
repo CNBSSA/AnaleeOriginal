@@ -445,6 +445,52 @@ const cure7Good = JSON.stringify(
 );
 assert(cure7Good.includes("1730000000"), "plausible epoch timestamp kept (cure7c)");
 
+const CURE8_ID = "9001015009087";
+const CURE8_CHUNK_A = "P".repeat(15);
+const CURE8_CHUNK_B = "Q".repeat(15);
+const cure8PhoneUrl = api.scrubUrlDropsQueryAndToken(
+  "https://app.example/082-555-1234/z",
+);
+assert(!cure8PhoneUrl.includes("082-555"), "hyphen-local phone segment redacted (cure8a)");
+const cure8IdHyphenUrl = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/${CURE8_ID.slice(0, 6)}-${CURE8_ID.slice(6)}/z`,
+);
+assert(!cure8IdHyphenUrl.includes(CURE8_ID.slice(0, 6)), "hyphenated 13-digit ID redacted (cure8a)");
+const cure8IdJs = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/${CURE8_ID}.js/z`,
+);
+assert(!cure8IdJs.includes(CURE8_ID), "13-digit.js path segment redacted (cure8b)");
+const cure8JoinTilde = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/${CURE8_CHUNK_A}~${CURE8_CHUNK_B}/z`,
+);
+assert(!cure8JoinTilde.includes(CURE8_CHUNK_A.slice(0, 8)), "tilde-joined alnum totals redacted (cure8b)");
+const cure8LongHost = api.scrubUrlDropsQueryAndToken(
+  `https://x${"Y".repeat(20)}.example.com/path`,
+);
+assert(cure8LongHost.includes("[host_redacted]"), "long-token host label redacted (cure8c)");
+assert(!cure8LongHost.includes("YYYY"), "long host fragment absent (cure8c)");
+const cure8IdHost = api.scrubUrlDropsQueryAndToken(
+  `https://${CURE8_ID}.evil.example.com/r`,
+);
+assert(cure8IdHost.includes("[host_redacted]"), "13-digit host label redacted (cure8c)");
+const cure8EncEmail = api.scrubMessageRedactsEmail("fail user%40firm.co.za end");
+assert(!cure8EncEmail.includes("user"), "percent-encoded email fully redacted (cure8d)");
+assert(cure8EncEmail.includes("[email_redacted]"), "encoded email placeholder (cure8d)");
+const cure8Frac = api.buildInitOptions({
+  dsn: "https://example@o0.ingest.sentry.io/0",
+  environment: "staging",
+  sampleRate: 1.0,
+});
+const cure8FracEv = cure8Frac.beforeSend({
+  timestamp: 1702500000.789,
+  platform: "javascript",
+  level: "error",
+});
+assert(
+  JSON.stringify(cure8FracEv).includes("1702500000.789"),
+  "fractional plausible timestamp kept (cure8e)",
+);
+
 const srcJs = require("node:fs").readFileSync(
   path.join(root, "static/js/sentry_browser.js"),
   "utf8",
