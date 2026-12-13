@@ -390,6 +390,61 @@ assert(c6.includes("plain "), "scrubbed string param kept in message params");
 assert(c6.includes('"browser"'), "allowlisted browser name/version kept");
 assert(c6.includes("analyze.js"), "analyze.js kept under scalar validation");
 
+const CURE7_EMAIL = "cure7user@leak.example";
+const CURE7_PHONE = "+27829998877";
+const cure7EmailUrl = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/leaks/${CURE7_EMAIL}/end`,
+);
+assert(!cure7EmailUrl.includes(CURE7_EMAIL), "plain email path segment redacted (cure7a)");
+const cure7PhoneUrl = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/p/${CURE7_PHONE}/z`,
+);
+assert(!cure7PhoneUrl.includes(CURE7_PHONE), "plain plus-phone path segment redacted (cure7a)");
+const cure7Tilde = `${"a".repeat(20)}~${"b".repeat(20)}`;
+const cure7TildeUrl = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/x/${cure7Tilde}/end`,
+);
+assert(!cure7TildeUrl.includes(cure7Tilde), "tilde-joined token path segment redacted (cure7a)");
+const CURE7_JWT = `${"J".repeat(36)}.${"K".repeat(48)}.${"L".repeat(43)}`;
+const cure7JwtJsUrl = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/${CURE7_JWT}.js/z`,
+);
+assert(!cure7JwtJsUrl.includes(CURE7_JWT.slice(0, 12)), "JWT with .js suffix redacted (cure7b)");
+assert(
+  api.scrubStackFramePath(`https://cdn.example/${CURE7_JWT}.min.js`).includes(
+    "[segment_redacted]",
+  ),
+  "JWT.min.js segment redacted in stack (cure7b)",
+);
+assert(
+  api.scrubStackFramePath("static/js/plotly-latest.min.js") ===
+    "static/js/plotly-latest.min.js",
+  "plotly-latest.min.js survives bounded source exemption (cure7b)",
+);
+const cure7Opts = api.buildInitOptions({
+  dsn: "https://example@o0.ingest.sentry.io/0",
+  environment: "staging",
+  sampleRate: 1.0,
+});
+const cure7BadTs = cure7Opts.beforeSend({
+  timestamp: 9001015009087,
+  platform: "javascript",
+  level: "error",
+});
+const cure7BadSer = JSON.stringify(cure7BadTs);
+assert(!cure7BadSer.includes("9001015009087"), "13-digit ID-shaped timestamp dropped (cure7c)");
+assert(
+  !cure7BadSer.includes("27825551234") &&
+    JSON.stringify(
+      cure7Opts.beforeSend({ timestamp: 1e30, platform: "javascript", level: "error" }),
+    ).includes('"timestamp"') === false,
+  "huge timestamp dropped (cure7c)",
+);
+const cure7Good = JSON.stringify(
+  cure7Opts.beforeSend({ timestamp: 1730000000, platform: "javascript", level: "error" }),
+);
+assert(cure7Good.includes("1730000000"), "plausible epoch timestamp kept (cure7c)");
+
 const srcJs = require("node:fs").readFileSync(
   path.join(root, "static/js/sentry_browser.js"),
   "utf8",

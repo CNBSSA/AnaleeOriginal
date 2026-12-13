@@ -221,6 +221,11 @@ def test_mutation_cure4_long_segment_cap_restored_goes_red():
       && /[A-Za-z]/.test(seg.split(".")[1]) && /\\d/.test(seg.split(".")[1]);
   }"""
     mutant = src.replace(old_fn, capped_fn, 1)
+    mutant = mutant.replace(
+        "    if (segmentContainsSensitiveContent(seg)) {\n      return true;\n    }\n",
+        "",
+        1,
+    )
     assert mutant != src
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure4_m_longseg.js"
     tmp.write_text(mutant, encoding="utf-8")

@@ -36,9 +36,75 @@
 
   var ORDINARY_SOURCE_FILE_RE =
     /^[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i;
+  var MAX_ORDINARY_SOURCE_BASENAME_LEN = 64;
+  var MAX_ORDINARY_SOURCE_PART_LEN = 32;
+  var ORDINARY_SOURCE_LONG_PART_RE = /[A-Za-z0-9_]{16,}/;
+
+  var SEGMENT_EMAIL_INLINE_RE =
+    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+  var SEGMENT_PLUS_PHONE_RE = /\+[0-9]{9,15}/;
+  var SEGMENT_UUID_INLINE_RE =
+    /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+  var SEGMENT_LONG_RUN_RE = /[A-Za-z0-9_]{16,}/;
+  var SEGMENT_TOKEN_FRAGMENT_RE = /^[A-Za-z0-9_=+\-]{16,}$/;
+
+  var MIN_EVENT_TIMESTAMP = 0;
+  /** Unix seconds through 2100-01-01 00:00:00 UTC — plausible browser error timestamps only. */
+  var MAX_EVENT_TIMESTAMP = 4102444800;
 
   function isOrdinarySourceBasename(seg) {
-    return !!(seg && ORDINARY_SOURCE_FILE_RE.test(seg));
+    if (!seg || typeof seg !== "string") {
+      return false;
+    }
+    if (seg.length > MAX_ORDINARY_SOURCE_BASENAME_LEN) {
+      return false;
+    }
+    if (!ORDINARY_SOURCE_FILE_RE.test(seg)) {
+      return false;
+    }
+    var dot = seg.lastIndexOf(".");
+    if (dot <= 0) {
+      return false;
+    }
+    var stem = seg.slice(0, dot);
+    var nameParts = stem.split(".");
+    for (var ni = 0; ni < nameParts.length; ni++) {
+      if (!nameParts[ni] || nameParts[ni].length > MAX_ORDINARY_SOURCE_PART_LEN) {
+        return false;
+      }
+      if (ORDINARY_SOURCE_LONG_PART_RE.test(nameParts[ni])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function segmentContainsSensitiveContent(seg) {
+    if (!seg || typeof seg !== "string") {
+      return false;
+    }
+    if (SEGMENT_EMAIL_INLINE_RE.test(seg)) {
+      return true;
+    }
+    if (SEGMENT_PLUS_PHONE_RE.test(seg)) {
+      return true;
+    }
+    if (SEGMENT_UUID_INLINE_RE.test(seg)) {
+      return true;
+    }
+    if (SEGMENT_LONG_RUN_RE.test(seg)) {
+      return true;
+    }
+    var splitPieces = seg.split(/[~:/]+/);
+    for (var si = 0; si < splitPieces.length; si++) {
+      if (
+        splitPieces[si] &&
+        SEGMENT_TOKEN_FRAGMENT_RE.test(splitPieces[si])
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   var MAX_PERCENT_DECODE_ROUNDS = 5;
@@ -88,7 +154,7 @@
   }
 
   function inlineTwoPartTokenReplacer(m) {
-    if (ORDINARY_SOURCE_FILE_RE.test(m)) {
+    if (isOrdinarySourceBasename(m)) {
       return m;
     }
     return "[token_redacted]";
@@ -137,6 +203,9 @@
   function segmentLooksSensitiveStrict(seg) {
     if (!seg || seg === "[token]" || seg === "[segment_redacted]") {
       return false;
+    }
+    if (segmentContainsSensitiveContent(seg)) {
+      return true;
     }
     if (/^\d+$/.test(seg)) {
       return true;
@@ -397,7 +466,13 @@
   }
 
   function isValidTimestamp(value) {
-    return typeof value === "number" && isFinite(value);
+    return (
+      typeof value === "number" &&
+      isFinite(value) &&
+      value >= MIN_EVENT_TIMESTAMP &&
+      value <= MAX_EVENT_TIMESTAMP &&
+      value === Math.floor(value)
+    );
   }
 
   function isValidPlatform(value) {

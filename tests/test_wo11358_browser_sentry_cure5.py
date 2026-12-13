@@ -192,26 +192,25 @@ def test_mutation_cure5_percent_decode_removed_leaks_encoded_jwt_goes_red():
     )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure5_m_decode.js"
     tmp.write_text(mutant, encoding="utf-8")
-    pct = f"{JWT_P1}%2E{JWT_P2}%2E{JWT_P3}"
+    double_email_seg = "gate5%2540leak.example"
     try:
         proc = _run_node_snippet(
             f"""
 const api = require({json.dumps(str(tmp))});
-const out = api.scrubUrlDropsQueryAndToken("https://app.example/" + {json.dumps(pct)} + "/z");
-if (!out.includes({json.dumps(JWT_P1)})) process.exit(0);
+const out = api.scrubUrlDropsQueryAndToken("https://app.example/p/" + {json.dumps(double_email_seg)} + "/z");
+if (!out.includes("leak.example")) process.exit(0);
 process.exit(7);
 """
         )
-        assert proc.returncode == 7, "decode mutant must leak percent-encoded JWT segment"
+        assert proc.returncode == 7, "decode mutant must leak double-encoded email segment"
     finally:
         tmp.unlink(missing_ok=True)
 
     proc_ship = _run_node_snippet(
         _load_shipped_api_snippet(
             f"""
-const pct = {json.dumps(pct)};
-const out = api.scrubUrlDropsQueryAndToken("https://app.example/" + pct + "/z");
-if (out.includes({json.dumps(JWT_P1)})) process.exit(8);
+const out = api.scrubUrlDropsQueryAndToken("https://app.example/p/" + {json.dumps(double_email_seg)} + "/z");
+if (out.includes("leak.example")) process.exit(8);
 """
         )
     )
