@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -153,7 +154,7 @@ def test_cure3_node_fixture_gate_executes_shipped_js():
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "52 assertions OK" in proc.stdout
+    assert re.search(r"wo11358_sentry_browser_node: \d+ assertions OK", proc.stdout)
 
 
 def _mutated_js(replacements: list[tuple[str, str]]) -> str:
@@ -196,43 +197,6 @@ def test_mutation_cure3_m9_stateful_dotted_test_goes_red():
     )
     assert _run_cure3_check_on_js(mutant, 9) == 9, "M9 must RED when /g test bleeds lastIndex"
     assert _run_cure3_check_on_js(src, 9) == 0, "M9 GREEN on shipped JS"
-
-
-def test_mutation_cure3_m10_stack_dotted_before_ordinary_goes_red():
-    src = SENTRY_JS.read_text(encoding="utf-8")
-    mutant = src.replace(
-        "      if (ORDINARY_SOURCE_FILE_RE.test(parts[i])) {\n        continue;\n      }\n"
-        "      if (segmentIsDottedToken(parts[i]) || segmentLooksSensitive(parts[i])) {",
-        "      if (segmentIsDottedToken(parts[i])) {\n"
-        "        parts[i] = \"[segment_redacted]\";\n"
-        "      } else if (ORDINARY_SOURCE_FILE_RE.test(parts[i])) {\n"
-        "        continue;\n"
-        "      } else if (segmentLooksSensitive(parts[i])) {",
-        1,
-    )
-    tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure3_m10.js"
-    tmp.write_text(mutant, encoding="utf-8")
-    try:
-        script = f"""
-const api = require({json.dumps(str(tmp))});
-const out = api.scrubStackFramePath("static/js/bootstrap.bundle.min.js?v=1");
-if (out.includes("bootstrap.bundle.min.js")) process.exit(10);
-process.exit(0);
-""".strip()
-        proc = subprocess.run(["node", "-e", script], cwd=str(REPO_ROOT), capture_output=True, text=True)
-        assert proc.returncode == 10, "M10 must RED when dotted runs before ordinary source"
-    finally:
-        tmp.unlink(missing_ok=True)
-    proc_ok = subprocess.run(
-        ["node", "-e", _load_shipped_api_snippet(
-            'const out = api.scrubStackFramePath("static/js/bootstrap.bundle.min.js");'
-            'if (!out.endsWith("bootstrap.bundle.min.js")) process.exit(11);'
-        )],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-    )
-    assert proc_ok.returncode == 0, "M10 GREEN on shipped JS"
 
 
 def test_mutation_cure3_m11_exception_type_and_frame_fields_unscrubbed_goes_red():

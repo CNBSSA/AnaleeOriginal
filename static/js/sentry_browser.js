@@ -29,53 +29,38 @@
   var STRICT_DSN_RE =
     /^https:\/\/[A-Za-z0-9]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ingest(?:\.[a-z0-9-]+)?\.sentry\.io\/\d+$/i;
 
-  /** itsdangerous/JWT-shaped tokens with short dotted segments (each part may be <24 chars). */
+  /** Dotted url-safe tokens (3+ parts); part length unbounded (JWT / itsdangerous). */
   var DOTTED_SIGNED_TOKEN_RE =
-    /(?:[A-Za-z0-9_-]{1,23}\.){2,}[A-Za-z0-9_-]{1,23}/g;
-  /** Non-global: safe for .test() on a single segment without lastIndex bleed. */
-  var DOTTED_SIGNED_TOKEN_TEST_RE =
-    /(?:[A-Za-z0-9_-]{1,23}\.){2,}[A-Za-z0-9_-]{1,23}/;
-  var DOTTED_TWO_PART_TOKEN_TEST_RE = /^[A-Za-z0-9_-]{6,23}\.[A-Za-z0-9_-]{6,23}$/;
-  var DOTTED_TWO_PART_TOKEN_INLINE_RE =
-    /[A-Za-z0-9_-]{6,23}\.[A-Za-z0-9_-]{6,23}/g;
+    /(?:[A-Za-z0-9_-]+\.){2,}[A-Za-z0-9_-]+/g;
+  var DOTTED_TWO_PART_TOKEN_INLINE_RE = /[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
   var ORDINARY_SOURCE_FILE_RE =
     /^[A-Za-z0-9_.-]+\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i;
-
-  function twoPartSegmentLooksLikeToken(seg) {
-    if (!DOTTED_TWO_PART_TOKEN_TEST_RE.test(seg)) {
-      return false;
-    }
-    var halves = seg.split(".");
-    if (halves.length !== 2) {
-      return false;
-    }
-    return (
-      /[A-Za-z]/.test(halves[0]) &&
-      /\d/.test(halves[0]) &&
-      /[A-Za-z]/.test(halves[1]) &&
-      /\d/.test(halves[1])
-    );
-  }
 
   function segmentIsDottedToken(seg) {
     if (!seg || ORDINARY_SOURCE_FILE_RE.test(seg)) {
       return false;
     }
-    if (DOTTED_SIGNED_TOKEN_TEST_RE.test(seg)) {
-      return true;
+    if (seg.indexOf(".") === -1 || !/^[A-Za-z0-9_.+-]+$/.test(seg)) {
+      return false;
     }
-    return twoPartSegmentLooksLikeToken(seg);
+    var parts = seg.split(".");
+    if (parts.length < 2) {
+      return false;
+    }
+    for (var pi = 0; pi < parts.length; pi++) {
+      if (!parts[pi]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   function inlineTwoPartTokenReplacer(m) {
     if (ORDINARY_SOURCE_FILE_RE.test(m)) {
       return m;
     }
-    if (twoPartSegmentLooksLikeToken(m)) {
-      return "[token_redacted]";
-    }
-    return m;
+    return "[token_redacted]";
   }
 
   function redactTokenish(text) {
@@ -115,11 +100,8 @@
     if (ORDINARY_SOURCE_FILE_RE.test(seg)) {
       return false;
     }
-    if (seg.indexOf(".") !== -1 && /^[A-Za-z0-9_.+-]+$/.test(seg) && seg.length >= 6) {
-      if (segmentIsDottedToken(seg)) {
-        return true;
-      }
-      return false;
+    if (segmentIsDottedToken(seg)) {
+      return true;
     }
     if (seg.length >= 24 && seg.length <= 31 && /^[A-Za-z0-9_-]+$/.test(seg)) {
       return true;

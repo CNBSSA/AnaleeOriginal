@@ -9,7 +9,10 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(fileURLToPath(import.meta.url), "../../..");
 const api = require(path.join(root, "static/js/sentry_browser.js"));
 
+let assertionCalls = 0;
+
 function assert(cond, msg) {
+  assertionCalls += 1;
   if (!cond) {
     console.error("FAIL:", msg);
     process.exit(1);
@@ -32,6 +35,44 @@ const dottedToken = api.scrubClientExplainPath(
   "/files/signed.eyJhbGciOiJIUzI1NiJ9.payload.sig/step",
 );
 assert(!dottedToken.includes("eyJhbGciOi"), "dotted signed token segment redacted");
+
+const JWT_P1 = "Q".repeat(36);
+const JWT_P2 = "R".repeat(48);
+const JWT_P3 = "S".repeat(43);
+const JWT_SEG = `${JWT_P1}.${JWT_P2}.${JWT_P3}`;
+const jwtUrl = api.scrubUrlDropsQueryAndToken(`https://app.example/${JWT_SEG}/page`);
+assert(!jwtUrl.includes(JWT_P1), "long JWT-shaped path segment redacted in URL");
+const jwtStack = api.scrubStackFramePath(`/bundles/${JWT_SEG}/main.js`);
+assert(!jwtStack.includes(JWT_P1), "long JWT-shaped segment redacted in stack path");
+assert(jwtStack.endsWith("/main.js"), "ordinary main.js basename kept beside JWT segment");
+
+const two30 = `${"T".repeat(30)}.${"U".repeat(30)}`;
+const tx30 = api.scrubUrlDropsQueryAndToken(`https://app.example/path/${two30}/end`);
+assert(!tx30.includes("T".repeat(30)), "30.30 segment redacted in URL/transaction");
+const stack30 = api.scrubStackFramePath(`/static/${two30}/app.js`);
+assert(!stack30.includes("T".repeat(30)), "30.30 segment redacted in stack");
+
+const three30 = `${"V".repeat(30)}.${"W".repeat(30)}.${"X".repeat(30)}`;
+assert(
+  !api.scrubUrlDropsQueryAndToken(`https://app.example/${three30}/z`).includes("V".repeat(30)),
+  "30.30.30 segment redacted",
+);
+
+const alphaTwo = "abcdefghijkl.mnopqrstuvwx";
+assert(
+  !api.scrubUrlDropsQueryAndToken(`https://app.example/${alphaTwo}/end`).includes("abcdefghijkl"),
+  "alpha-only two-part dotted segment redacted",
+);
+
+const ordinaryRoute = api.scrubUrlDropsQueryAndToken(
+  "https://app.example/company-profile/settings?tab=1",
+);
+assert(ordinaryRoute.includes("/company-profile/settings"), "ordinary hyphenated route kept");
+
+const longInline = `${JWT_P1}.${JWT_P2}`;
+const inlineScrub = api.scrubMessageRedactsEmail(`boom ${longInline} done`);
+assert(!inlineScrub.includes(JWT_P1.slice(0, 10)), "long dotted inline token redacted whole in message");
+assert(!inlineScrub.match(/[QR]{10,}/), "no 10+ char fragment from long inline token");
 
 const dottedInMsg = api.scrubMessageRedactsEmail(
   "fail token signed.eyJhbGciOiJIUzI1NiJ9.payload.sig here",
@@ -199,6 +240,11 @@ const srcJs = require("node:fs").readFileSync(
 assert(!srcJs.includes("captureSyntheticForTest"), "no runtime test hook in product JS");
 assert(!srcJs.includes("DOMContentLoaded"), "init is synchronous, not deferred");
 
-const CURE3_ASSERTION_COUNT = 52;
-console.log(`wo11358_sentry_browser_node: ${CURE3_ASSERTION_COUNT} assertions OK`);
+const fixtureSrc = require("node:fs").readFileSync(fileURLToPath(import.meta.url), "utf8");
+const derivedAssertCount = (fixtureSrc.match(/^\s*assert\(/gm) || []).length;
+assert(
+  assertionCalls === derivedAssertCount - 1,
+  `assertion tally ${assertionCalls} !== derived ${derivedAssertCount - 1}`,
+);
+console.log(`wo11358_sentry_browser_node: ${derivedAssertCount} assertions OK`);
 process.exit(0);
