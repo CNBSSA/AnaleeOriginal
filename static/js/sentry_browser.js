@@ -332,6 +332,67 @@
   }
 
   var MAX_PERCENT_DECODE_ROUNDS = 5;
+  var HEX_PAIR_RE = /^[0-9A-Fa-f]{2}$/;
+
+  /**
+   * One tolerant decode round: each valid %XX triplet decodes (longest valid UTF-8 run
+   * from each %); malformed %, partial %2, non-hex %ZZ and bytes like %FF that throw
+   * never abort — they stay literal so valid encodings elsewhere in the span still decode.
+   */
+  function decodePercentTolerantOneRound(str) {
+    var out = "";
+    var i = 0;
+    while (i < str.length) {
+      if (str.charCodeAt(i) !== 37) {
+        out += str.charAt(i);
+        i += 1;
+        continue;
+      }
+      if (i + 2 >= str.length) {
+        out += str.substring(i);
+        break;
+      }
+      var h1 = str.charAt(i + 1);
+      var h2 = str.charAt(i + 2);
+      if (!HEX_PAIR_RE.test(h1 + h2)) {
+        out += str.charAt(i);
+        i += 1;
+        continue;
+      }
+      var tripletCount = 0;
+      var scan = i;
+      while (scan + 2 < str.length && str.charCodeAt(scan) === 37) {
+        var a = str.charAt(scan + 1);
+        var b = str.charAt(scan + 2);
+        if (!HEX_PAIR_RE.test(a + b)) {
+          break;
+        }
+        tripletCount += 1;
+        scan += 3;
+      }
+      var bestLen = 0;
+      var bestDecoded = null;
+      var t;
+      for (t = 1; t <= tripletCount; t++) {
+        try {
+          var chunk = str.substring(i, i + t * 3);
+          var decoded = decodeURIComponent(chunk);
+          bestDecoded = decoded;
+          bestLen = t;
+        } catch (_e) {
+          break;
+        }
+      }
+      if (bestLen > 0 && bestDecoded !== null) {
+        out += bestDecoded;
+        i += bestLen * 3;
+      } else {
+        out += str.charAt(i);
+        i += 1;
+      }
+    }
+    return out;
+  }
 
   /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
   function decodeSegmentForClassification(seg) {
@@ -340,12 +401,7 @@
     }
     var current = seg;
     for (var round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round++) {
-      var next = current;
-      try {
-        next = decodeURIComponent(current);
-      } catch (_e) {
-        break;
-      }
+      var next = decodePercentTolerantOneRound(current);
       if (next === current) {
         break;
       }
