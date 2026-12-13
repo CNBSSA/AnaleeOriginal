@@ -181,12 +181,12 @@ if (JSON.stringify(ev).includes('fingerprint')) process.exit(6);
 def test_mutation_cure5_percent_decode_removed_leaks_encoded_jwt_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "      var decodedPathSeg = safePercentDecode(parts[i]);\n",
+        "      var decodedPathSeg = decodeSegmentForClassification(parts[i]);\n",
         "      var decodedPathSeg = parts[i];\n",
         1,
     )
     mutant = mutant.replace(
-        "      var decodedStackSeg = safePercentDecode(parts[i]);\n",
+        "      var decodedStackSeg = decodeSegmentForClassification(parts[i]);\n",
         "      var decodedStackSeg = parts[i];\n",
         1,
     )

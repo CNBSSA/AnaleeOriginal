@@ -41,15 +41,31 @@
     return !!(seg && ORDINARY_SOURCE_FILE_RE.test(seg));
   }
 
-  function safePercentDecode(seg) {
+  var MAX_PERCENT_DECODE_ROUNDS = 5;
+
+  /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
+  function decodeSegmentForClassification(seg) {
     if (!seg || typeof seg !== "string") {
       return seg;
     }
-    try {
-      return decodeURIComponent(seg.replace(/\+/g, " "));
-    } catch (_e) {
-      return seg;
+    var current = seg;
+    for (var round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round++) {
+      var next = current;
+      try {
+        next = decodeURIComponent(current);
+      } catch (_e) {
+        break;
+      }
+      if (next === current) {
+        break;
+      }
+      current = next;
     }
+    return current;
+  }
+
+  function safePercentDecode(seg) {
+    return decodeSegmentForClassification(seg);
   }
 
   function segmentIsDottedToken(seg) {
@@ -163,7 +179,7 @@
         /* query stripped separately */
       }
       if (parts[i]) {
-        var decodedPathSeg = safePercentDecode(parts[i]);
+        var decodedPathSeg = decodeSegmentForClassification(parts[i]);
         if (segmentLooksSensitive(decodedPathSeg) || segmentLooksSensitive(parts[i])) {
           parts[i] = "[segment_redacted]";
         }
@@ -209,7 +225,7 @@
       if (parts[i] === "reset" && i + 1 < parts.length && parts[i + 1]) {
         parts[i + 1] = "[token]";
       }
-      var decodedStackSeg = safePercentDecode(parts[i]);
+      var decodedStackSeg = decodeSegmentForClassification(parts[i]);
       if (
         isOrdinarySourceBasename(decodedStackSeg) ||
         isOrdinarySourceBasename(parts[i])
@@ -277,22 +293,32 @@
     return redactTokenish(message);
   }
 
-  function scrubMessageValue(message) {
+  function buildAllowedMessage(message) {
     if (typeof message === "string") {
       return scrubMessageRedactsEmail(message);
     }
-    if (message && typeof message === "object") {
-      if (message.formatted) {
-        message.formatted = scrubMessageRedactsEmail(String(message.formatted));
+    if (!message || typeof message !== "object") {
+      return undefined;
+    }
+    var out = {};
+    if (typeof message.formatted === "string") {
+      out.formatted = scrubMessageRedactsEmail(message.formatted);
+    }
+    if (typeof message.message === "string") {
+      out.message = scrubMessageRedactsEmail(message.message);
+    }
+    if (Array.isArray(message.params)) {
+      var params = [];
+      for (var pi = 0; pi < message.params.length; pi++) {
+        if (typeof message.params[pi] === "string") {
+          params.push(scrubMessageRedactsEmail(message.params[pi]));
+        }
       }
-      if (message.message) {
-        message.message = scrubMessageRedactsEmail(String(message.message));
-      }
-      if (message.params !== undefined) {
-        message.params = scrubDeepValue(message.params);
+      if (params.length) {
+        out.params = params;
       }
     }
-    return message;
+    return Object.keys(out).length ? out : undefined;
   }
 
   function scrubStringField(val) {
@@ -301,6 +327,12 @@
     }
     return scrubMessageRedactsEmail(String(val));
   }
+
+  var CONTEXT_FIELD_ALLOW = {
+    browser: { name: true, version: true },
+    os: { name: true, version: true },
+    device: { family: true, model: true, arch: true },
+  };
 
   function pickAllowedContexts(contexts) {
     if (!contexts || typeof contexts !== "object") {
@@ -312,13 +344,18 @@
       if (!allowCtx[key] || !contexts[key] || typeof contexts[key] !== "object") {
         return;
       }
+      var fieldAllow = CONTEXT_FIELD_ALLOW[key];
+      if (!fieldAllow) {
+        return;
+      }
       var row = {};
       Object.keys(contexts[key]).forEach(function (field) {
+        if (!fieldAllow[field]) {
+          return;
+        }
         var v = contexts[key][field];
         if (typeof v === "string") {
           row[field] = scrubStringField(v);
-        } else if (typeof v === "number" || typeof v === "boolean") {
-          row[field] = v;
         }
       });
       if (Object.keys(row).length) {
@@ -328,12 +365,77 @@
     return Object.keys(out).length ? out : undefined;
   }
 
+  var EVENT_ID_RE = /^[0-9a-f]{32}$/i;
+  var ALLOWED_LEVELS = {
+    fatal: true,
+    error: true,
+    warning: true,
+    info: true,
+    debug: true,
+    log: true,
+  };
+  var ALLOWED_HTTP_METHODS = {
+    GET: true,
+    HEAD: true,
+    POST: true,
+    PUT: true,
+    DELETE: true,
+    CONNECT: true,
+    OPTIONS: true,
+    TRACE: true,
+    PATCH: true,
+  };
+  var ALLOWED_ENVIRONMENTS = {
+    development: true,
+    staging: true,
+    production: true,
+  };
+  var MAX_LINE_COL = 100000000;
+
+  function isValidEventId(value) {
+    return typeof value === "string" && EVENT_ID_RE.test(value);
+  }
+
+  function isValidTimestamp(value) {
+    return typeof value === "number" && isFinite(value);
+  }
+
+  function isValidPlatform(value) {
+    return value === "javascript";
+  }
+
+  function isValidLevel(value) {
+    return typeof value === "string" && !!ALLOWED_LEVELS[value];
+  }
+
+  function isValidHttpMethod(value) {
+    return typeof value === "string" && !!ALLOWED_HTTP_METHODS[value];
+  }
+
+  function isValidLineCol(value) {
+    return (
+      typeof value === "number" &&
+      isFinite(value) &&
+      value >= 0 &&
+      value <= MAX_LINE_COL &&
+      value === Math.floor(value)
+    );
+  }
+
+  function isValidBoolean(value) {
+    return typeof value === "boolean";
+  }
+
+  function isValidScrubbedEnvironment(value) {
+    return typeof value === "string" && !!ALLOWED_ENVIRONMENTS[value];
+  }
+
   function pickAllowedRequest(request) {
     if (!request || typeof request !== "object") {
       return undefined;
     }
     var out = {};
-    if (typeof request.method === "string") {
+    if (isValidHttpMethod(request.method)) {
       out.method = request.method;
     }
     if (request.url) {
@@ -359,13 +461,13 @@
     if (frame.module != null) {
       out.module = scrubStringField(frame.module);
     }
-    if (frame.lineno != null) {
+    if (frame.lineno != null && isValidLineCol(frame.lineno)) {
       out.lineno = frame.lineno;
     }
-    if (frame.colno != null) {
+    if (frame.colno != null && isValidLineCol(frame.colno)) {
       out.colno = frame.colno;
     }
-    if (frame.in_app != null) {
+    if (frame.in_app != null && isValidBoolean(frame.in_app)) {
       out.in_app = frame.in_app;
     }
     return Object.keys(out).length ? out : undefined;
@@ -392,7 +494,10 @@
         if (val.mechanism.type != null) {
           mech.type = scrubStringField(val.mechanism.type);
         }
-        if (val.mechanism.handled !== undefined) {
+        if (
+          val.mechanism.handled !== undefined &&
+          isValidBoolean(val.mechanism.handled)
+        ) {
           mech.handled = val.mechanism.handled;
         }
         if (Object.keys(mech).length) {
@@ -423,16 +528,16 @@
       return event;
     }
     var out = {};
-    if (event.event_id != null) {
+    if (event.event_id != null && isValidEventId(event.event_id)) {
       out.event_id = event.event_id;
     }
-    if (event.timestamp != null) {
+    if (event.timestamp != null && isValidTimestamp(event.timestamp)) {
       out.timestamp = event.timestamp;
     }
-    if (event.platform != null) {
+    if (event.platform != null && isValidPlatform(event.platform)) {
       out.platform = event.platform;
     }
-    if (event.level != null) {
+    if (event.level != null && isValidLevel(event.level)) {
       out.level = event.level;
     }
     if (event.logger != null) {
@@ -441,8 +546,8 @@
     if (event.release != null) {
       out.release = scrubStringField(event.release);
     }
-    if (event.environment != null) {
-      out.environment = scrubStringField(event.environment);
+    if (event.environment != null && isValidScrubbedEnvironment(event.environment)) {
+      out.environment = event.environment;
     }
     if (event.transaction != null) {
       out.transaction = originAndPathOnly(String(event.transaction));
@@ -451,11 +556,14 @@
       out.culprit = scrubStringField(scrubPathSegments(event.culprit));
     }
     if (event.message !== undefined) {
-      out.message = scrubMessageValue(
+      var allowedMsg = buildAllowedMessage(
         typeof event.message === "object" && event.message
           ? JSON.parse(JSON.stringify(event.message))
           : event.message,
       );
+      if (allowedMsg !== undefined) {
+        out.message = allowedMsg;
+      }
     }
     var req = pickAllowedRequest(event.request);
     if (req) {

@@ -191,11 +191,11 @@ def test_mutation_m5_boot_init_when_disabled_config_goes_red():
 
 def test_mutation_m8_frame_context_not_deleted_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
-    anchor = """    if (frame.in_app != null) {
+    anchor = """    if (frame.in_app != null && isValidBoolean(frame.in_app)) {
       out.in_app = frame.in_app;
     }
     return Object.keys(out).length ? out : undefined;"""
-    leaked = """    if (frame.in_app != null) {
+    leaked = """    if (frame.in_app != null && isValidBoolean(frame.in_app)) {
       out.in_app = frame.in_app;
     }
     if (frame.context_line != null) {

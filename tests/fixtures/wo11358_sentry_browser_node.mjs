@@ -99,6 +99,20 @@ assert(mainJs === "/assets/main.js", "main.js preserved, query stripped");
 const pctJwtSeg = `${JWT_P1}%2E${JWT_P2}%2E${JWT_P3}`;
 const pctJwtUrl = api.scrubUrlDropsQueryAndToken(`https://app.example/${pctJwtSeg}/page`);
 assert(!pctJwtUrl.includes(JWT_P1), "percent-encoded JWT segment redacted in URL");
+const doublePctJwtSeg = `${JWT_P1}%252E${JWT_P2}%252E${JWT_P3}`;
+const doublePctUrl = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/${doublePctJwtSeg}/page`,
+);
+assert(!doublePctUrl.includes(JWT_P1), "double percent-encoded JWT segment redacted in URL");
+const doublePctTx = api.scrubUrlDropsQueryAndToken(
+  `https://app.example/tx/${doublePctJwtSeg}/end`,
+);
+assert(!doublePctTx.includes(JWT_P1), "double-encoded segment redacted in transaction path");
+const doublePctStack = api.scrubStackFramePath(`/bundles/${doublePctJwtSeg}/analyze.js`);
+assert(!doublePctStack.includes(JWT_P1), "double-encoded segment redacted in stack");
+assert(doublePctStack.includes("analyze.js"), "analyze.js kept beside double-encoded segment");
+const plusPath = api.scrubUrlDropsQueryAndToken("https://app.example/a+b/c/route");
+assert(plusPath.includes("a+b"), "path plus not turned into space during decode");
 const paddedB64 = "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dmd3eXoxMjM0NTY3ODkw==";
 assert(paddedB64.length >= 16 && paddedB64.includes("=="), "padded specimen shape");
 const paddedUrl = api.scrubUrlDropsQueryAndToken(`https://app.example/tok/${paddedB64}/end`);
@@ -302,6 +316,79 @@ assert(serialized.includes('"lineno":42'), "frame lineno preserved");
 assert(serialized.includes('"colno":7'), "frame colno preserved");
 assert(serialized.includes('"method":"GET"'), "request method preserved");
 assert(serialized.includes("analyze.js"), "ordinary stack .js filename kept");
+
+const CURE6_JWT_FIELD =
+  JWT_P1 + "." + JWT_P2 + "." + JWT_P3;
+const cure6MessageEvent = opts.beforeSend({
+  event_id: CURE6_JWT_FIELD,
+  timestamp: "not-a-number",
+  platform: "python",
+  level: "super-critical",
+  environment: "qa-leak",
+  request: { url: "https://app.example/safe", method: "FETCH", fragment: CURE6_JWT_FIELD },
+  contexts: {
+    browser: {
+      name: "Chrome",
+      version: "120",
+      user_agent: "ua " + PHONE_SPEC,
+      [CURE6_JWT_FIELD]: "browser-jwt-field",
+      screen_width: 1920,
+    },
+    os: { name: "Linux", build: ID_SPEC },
+    device: { family: "Other", battery_level: 0.9 },
+  },
+  message: {
+    formatted: "ok " + PHONE_SPEC,
+    message: "detail user@firm.co.za",
+    params: [
+      { leak: E3_SPECIMEN, email: "k@l.co" },
+      ["nested", DOTTED_E3],
+      "plain " + PHONE_SPEC,
+    ],
+    unknown_message_key: CURE6_JWT_FIELD,
+    nested_secret: { jwt: CURE6_JWT_FIELD, email: "a@b.co" },
+  },
+  exception: {
+    values: [
+      {
+        type: "Err",
+        value: "v",
+        mechanism: { type: "generic", handled: "yes" },
+        stacktrace: {
+          frames: [
+            {
+              filename: "static/js/analyze.js",
+              lineno: "42",
+              colno: -1,
+              in_app: "true",
+            },
+          ],
+        },
+      },
+    ],
+  },
+});
+const c6 = JSON.stringify(cure6MessageEvent);
+assert(!c6.includes(CURE6_JWT_FIELD), "synthetic JWT absent from cure6 scrubbed event");
+assert(!c6.includes("user@firm.co.za"), "email absent from message allowlist rebuild");
+assert(!c6.includes(PHONE_SPEC), "phone absent from cure6 event");
+assert(!c6.includes(ID_SPEC), "id-shaped number absent from contexts");
+assert(!c6.includes("unknown_message_key"), "unknown message keys dropped");
+assert(!c6.includes('"leak"'), "object message params dropped");
+assert(!c6.includes("user_agent"), "non-allowlisted browser context field dropped");
+assert(!c6.includes("screen_width"), "numeric browser context field dropped");
+assert(!c6.includes('"event_id"'), "invalid JWT event_id dropped");
+assert(!c6.includes('"timestamp"'), "invalid timestamp dropped");
+assert(!c6.includes("python"), "invalid platform dropped");
+assert(!c6.includes("super-critical"), "invalid level dropped");
+assert(!c6.includes("qa-leak"), "non-allowlisted environment dropped");
+assert(!c6.includes("FETCH"), "invalid request method dropped");
+assert(!c6.includes('"lineno"'), "non-integer lineno dropped");
+assert(!c6.includes('"colno"'), "negative colno dropped");
+assert(!c6.includes('"in_app"'), "non-boolean in_app dropped");
+assert(c6.includes("plain "), "scrubbed string param kept in message params");
+assert(c6.includes('"browser"'), "allowlisted browser name/version kept");
+assert(c6.includes("analyze.js"), "analyze.js kept under scalar validation");
 
 const srcJs = require("node:fs").readFileSync(
   path.join(root, "static/js/sentry_browser.js"),
