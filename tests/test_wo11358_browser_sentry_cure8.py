@@ -269,8 +269,8 @@ process.exit(17);
 def test_mutation_cure8_encoded_email_pattern_removed_goes_red():
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "      .replace(ENCODED_EMAIL_INLINE_RE, \"[email_redacted]\")\n",
-        "",
+        "    return redactBoundedEncodedEmails(text)\n",
+        "    return text\n",
         1,
     )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure8_m_enc_email.js"

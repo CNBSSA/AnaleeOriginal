@@ -52,14 +52,17 @@
   /** Unix seconds through 2100-01-01 00:00:00 UTC — plausible browser error timestamps only. */
   var MAX_EVENT_TIMESTAMP = 4102444800;
 
-  var ENCODED_EMAIL_INLINE_RE =
-    /[a-zA-Z0-9._%+-]+(?:%40|%2540)+[a-zA-Z0-9._%-]+\.[a-zA-Z]{2,}/gi;
+  /** Percent-encoded spans that bounded-decode to an email (not only %40 / literal dot). */
+  var BOUNDED_ENCODED_EMAIL_CANDIDATE_RE =
+    /[A-Za-z0-9._%+-]+(?:%[0-9A-Fa-f]{2})+(?:[A-Za-z0-9._%-]|%[0-9A-Fa-f]{2})*\.[A-Za-z0-9._%-]+(?:\.[A-Za-z]{2,})?/gi;
 
   var SA_ID_DIGIT_COUNT = 13;
   var PHONE_DIGIT_MIN = 10;
   var PHONE_DIGIT_MAX = 15;
   var SENSITIVE_STEM_ALNUM_TOTAL = 24;
-  var SENSITIVE_HOST_LABEL_ALNUM = 16;
+  var ORDINARY_ALPHA_WORD_MAX_RUN = 24;
+  var SENSITIVE_LONG_RUN_MIN = 16;
+  var SENSITIVE_CHUNK_MIN_ALNUM = 15;
 
   function countDigits(str) {
     if (!str) {
@@ -112,17 +115,42 @@
     if (countDigits(stem) >= PHONE_DIGIT_MIN) {
       return true;
     }
+    if (segmentHasSensitiveLongRun(stem)) {
+      return true;
+    }
+    if (stemIsOrdinaryHyphenatedAlphaWords(stem)) {
+      return false;
+    }
     var alnumOnly = stem.replace(/[^A-Za-z0-9]/g, "");
-    if (alnumOnly.length >= SENSITIVE_STEM_ALNUM_TOTAL) {
+    if (
+      alnumOnly.length >= SENSITIVE_STEM_ALNUM_TOTAL &&
+      (countDigits(stem) > 0 || /[^A-Za-z]/.test(stem.replace(/[-.]/g, "")))
+    ) {
+      return true;
+    }
+    if (
+      alnumOnly.length >= SENSITIVE_STEM_ALNUM_TOTAL &&
+      !/[-.]/.test(stem) &&
+      countDigits(stem) === 0 &&
+      alnumOnly.length > ORDINARY_ALPHA_WORD_MAX_RUN
+    ) {
       return true;
     }
     var chunks = stem.split(/[-.~!]+/);
     if (chunks.length >= 2) {
+      var maxChunkAlnum = 0;
       var combined = 0;
       for (var ci = 0; ci < chunks.length; ci++) {
-        combined += (chunks[ci] || "").replace(/[^A-Za-z0-9]/g, "").length;
+        var chunkAlnum = (chunks[ci] || "").replace(/[^A-Za-z0-9]/g, "").length;
+        combined += chunkAlnum;
+        if (chunkAlnum > maxChunkAlnum) {
+          maxChunkAlnum = chunkAlnum;
+        }
       }
-      if (combined >= SENSITIVE_STEM_ALNUM_TOTAL) {
+      if (
+        maxChunkAlnum >= SENSITIVE_CHUNK_MIN_ALNUM &&
+        combined >= SENSITIVE_STEM_ALNUM_TOTAL
+      ) {
         return true;
       }
     }
@@ -130,6 +158,63 @@
       return true;
     }
     return false;
+  }
+
+  function distinctCharCount(str) {
+    var seen = {};
+    var n = 0;
+    for (var i = 0; i < str.length; i++) {
+      var ch = str.charAt(i);
+      if (!seen[ch]) {
+        seen[ch] = true;
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** Long runs of 16+ alnum: redact digit/underscore/repetitive/high-entropy tokens, not ordinary alpha words ≤24. */
+  function segmentHasSensitiveLongRun(seg) {
+    if (!seg) {
+      return false;
+    }
+    var re = /[A-Za-z0-9_]+/g;
+    var m;
+    while ((m = re.exec(seg)) !== null) {
+      var run = m[0];
+      if (run.length < SENSITIVE_LONG_RUN_MIN) {
+        continue;
+      }
+      if (/\d/.test(run) || /_/.test(run)) {
+        return true;
+      }
+      if (distinctCharCount(run) < 4) {
+        return true;
+      }
+      if (run.length > ORDINARY_ALPHA_WORD_MAX_RUN) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stemIsOrdinaryHyphenatedAlphaWords(stem) {
+    if (!stem || countDigits(stem) > 0) {
+      return false;
+    }
+    if (!/^[A-Za-z]+(?:-[A-Za-z]+)*$/.test(stem)) {
+      return false;
+    }
+    var parts = stem.split("-");
+    for (var pi = 0; pi < parts.length; pi++) {
+      if (!parts[pi] || parts[pi].length > MAX_ORDINARY_SOURCE_PART_LEN) {
+        return false;
+      }
+      if (parts[pi].length >= SENSITIVE_CHUNK_MIN_ALNUM) {
+        return false;
+      }
+    }
+    return true;
   }
 
   function hostLabelLooksSensitive(label) {
@@ -141,12 +226,6 @@
       return true;
     }
     if (segmentContainsSensitiveContent(decoded)) {
-      return true;
-    }
-    if (
-      decoded.length >= SENSITIVE_HOST_LABEL_ALNUM &&
-      /^[A-Za-z0-9_-]+$/.test(decoded)
-    ) {
       return true;
     }
     return segmentLooksSensitiveStrict(decoded);
@@ -227,15 +306,22 @@
     if (SEGMENT_UUID_INLINE_RE.test(seg)) {
       return true;
     }
-    if (SEGMENT_LONG_RUN_RE.test(seg)) {
+    if (segmentHasSensitiveLongRun(seg)) {
       return true;
     }
     var splitPieces = seg.split(/[~:/]+/);
     for (var si = 0; si < splitPieces.length; si++) {
-      if (
-        splitPieces[si] &&
-        SEGMENT_TOKEN_FRAGMENT_RE.test(splitPieces[si])
-      ) {
+      if (splitPieces[si] && SEGMENT_TOKEN_FRAGMENT_RE.test(splitPieces[si])) {
+        if (stemIsOrdinaryHyphenatedAlphaWords(splitPieces[si])) {
+          continue;
+        }
+        if (
+          /^[A-Za-z]+$/.test(splitPieces[si]) &&
+          splitPieces[si].length <= ORDINARY_ALPHA_WORD_MAX_RUN &&
+          !segmentHasSensitiveLongRun(splitPieces[si])
+        ) {
+          continue;
+        }
         return true;
       }
     }
@@ -295,12 +381,38 @@
     return "[token_redacted]";
   }
 
+  function decodedSpanLooksLikeEmail(candidate) {
+    if (!candidate) {
+      return false;
+    }
+    var decoded = decodeSegmentForClassification(candidate);
+    if (!decoded || typeof decoded !== "string") {
+      return false;
+    }
+    if (decoded.indexOf("@") === -1) {
+      return false;
+    }
+    EMAIL_RE.lastIndex = 0;
+    return EMAIL_RE.test(decoded);
+  }
+
+  function redactBoundedEncodedEmails(text) {
+    if (!text || typeof text !== "string") {
+      return text;
+    }
+    return text.replace(BOUNDED_ENCODED_EMAIL_CANDIDATE_RE, function (m) {
+      if (decodedSpanLooksLikeEmail(m)) {
+        return "[email_redacted]";
+      }
+      return m;
+    });
+  }
+
   function redactTokenish(text) {
     if (!text || typeof text !== "string") {
       return text;
     }
-    return text
-      .replace(ENCODED_EMAIL_INLINE_RE, "[email_redacted]")
+    return redactBoundedEncodedEmails(text)
       .replace(EMAIL_RE, "[email_redacted]")
       .replace(URL_INLINE_RE, "[url_redacted]")
       .replace(UUID_RE, "[id_redacted]")
@@ -356,10 +468,23 @@
     if (segmentIsDottedToken(seg)) {
       return true;
     }
-    if (seg.length >= 24 && seg.length <= 31 && /^[A-Za-z0-9_=+\-]+$/.test(seg)) {
+    if (
+      seg.length >= 24 &&
+      seg.length <= 31 &&
+      /^[A-Za-z0-9_=+\-]+$/.test(seg) &&
+      (/\d/.test(seg) ||
+        /_/.test(seg) ||
+        /[=+]/.test(seg) ||
+        segmentHasSensitiveLongRun(seg))
+    ) {
       return true;
     }
-    if (seg.length >= 16 && /^[A-Za-z0-9_=+\-]+$/.test(seg)) {
+    if (
+      seg.length >= SENSITIVE_LONG_RUN_MIN &&
+      /^[A-Za-z0-9_=+\-]+$/.test(seg) &&
+      /\d/.test(seg) &&
+      (/_/.test(seg) || /[=+]/.test(seg) || segmentHasSensitiveLongRun(seg))
+    ) {
       return true;
     }
     return false;
