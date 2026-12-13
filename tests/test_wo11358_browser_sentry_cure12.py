@@ -233,11 +233,15 @@ process.exit(0);
 def test_mutation_cure12_all_or_nothing_decodeURIComponent_leaks_malformed_forms():
     """Restoring cure-11 all-or-nothing decode must leak every malformed specimen (exact tally)."""
     src = SENTRY_JS.read_text(encoding="utf-8")
-    tolerant_start = src.index("  var HEX_PAIR_RE = /^[0-9A-Fa-f]{2}$/;")
-    tolerant_end = src.index("  function safePercentDecode(seg) {", tolerant_start)
-    old_block = """  var MAX_PERCENT_DECODE_ROUNDS = 5;
-
-  /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
+    pct_start = src.index("  function decodePercentTolerantOneRound(str) {")
+    norm_start = src.index(
+        "  function normalizePercentObstaclesForEmailClassification(str) {", pct_start
+    )
+    decode_seg_start = src.index(
+        "  function decodeSegmentForClassification(seg) {", norm_start
+    )
+    safe_start = src.index("  function safePercentDecode(seg) {", decode_seg_start)
+    old_block = """  /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
   function decodeSegmentForClassification(seg) {
     if (!seg || typeof seg !== "string") {
       return seg;
@@ -259,7 +263,16 @@ def test_mutation_cure12_all_or_nothing_decodeURIComponent_leaks_malformed_forms
   }
 
 """
-    mutant = src[:tolerant_start] + old_block + src[tolerant_end:]
+    mutant = (
+        src[:pct_start] + src[norm_start:decode_seg_start] + old_block + src[safe_start:]
+    )
+    mutant = mutant.replace(
+        "    var normalized = normalizePercentObstaclesForEmailClassification(decoded);\n",
+        "    var normalized = decoded;\n",
+    ).replace(
+        "    EMAIL_CLASSIFICATION_RE.lastIndex = 0;\n    return EMAIL_CLASSIFICATION_RE.test(normalized);",
+        "    EMAIL_RE.lastIndex = 0;\n    return EMAIL_RE.test(normalized);",
+    )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure12_m_all_or_nothing_decode.js"
     tmp.write_text(mutant, encoding="utf-8")
     specimens_js = json.dumps(MALFORMED_EMAIL_SPECIMENS)

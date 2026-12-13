@@ -57,7 +57,7 @@
    * (MAX_PERCENT_DECODE_ROUNDS) yields an email.
    */
   var BOUNDED_ENCODED_EMAIL_CANDIDATE_RE =
-    /[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+-]*)*(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+-]*)*)+/gi;
+    /[A-Za-z0-9._%+\-\u00C0-\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\-\u00C0-\uFFFF]*)*(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+\-\u00C0-\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\-\u00C0-\uFFFF]*)*)+/gi;
 
   var SA_ID_DIGIT_COUNT = 13;
   var PHONE_DIGIT_MIN = 10;
@@ -290,11 +290,32 @@
     return true;
   }
 
+  function segmentWireStemForEmailCheck(seg) {
+    if (!seg || typeof seg !== "string") {
+      return seg;
+    }
+    var dot = seg.lastIndexOf(".");
+    if (dot <= 0) {
+      return seg;
+    }
+    var ext = seg.slice(dot);
+    if (/^\.(?:js|mjs|cjs|jsx|ts|tsx|css|html|map)$/i.test(ext)) {
+      return seg.slice(0, dot);
+    }
+    return seg;
+  }
+
   function segmentContainsSensitiveContent(seg) {
     if (!seg || typeof seg !== "string") {
       return false;
     }
     if (stemFailsTotalContentBound(seg)) {
+      return true;
+    }
+    if (
+      decodedSpanLooksLikeEmail(seg) ||
+      decodedSpanLooksLikeEmail(segmentWireStemForEmailCheck(seg))
+    ) {
       return true;
     }
     if (SEGMENT_EMAIL_INLINE_RE.test(seg)) {
@@ -334,10 +355,85 @@
   var MAX_PERCENT_DECODE_ROUNDS = 5;
   var HEX_PAIR_RE = /^[0-9A-Fa-f]{2}$/;
 
+  /** Email classification only — ASCII + decoded/plain non-ASCII local, domain and TLD. */
+  var EMAIL_CLASSIFICATION_RE =
+    /[A-Za-z0-9._+\-\u00C0-\uFFFF]+@[A-Za-z0-9.\-\u00C0-\uFFFF]+\.[A-Za-z\u00C0-\uFFFF]{2,}/;
+
+  function utf8LeadByteLength(b0) {
+    if (b0 < 0x80) {
+      return 1;
+    }
+    if ((b0 & 0xe0) === 0xc0) {
+      return 2;
+    }
+    if ((b0 & 0xf0) === 0xe0) {
+      return 3;
+    }
+    if ((b0 & 0xf8) === 0xf0) {
+      return 4;
+    }
+    return 0;
+  }
+
+  function utf8ContinuationByte(b) {
+    return (b & 0xc0) === 0x80;
+  }
+
+  function utf8BytesToJsString(bytes) {
+    var hex = "";
+    var ui;
+    for (ui = 0; ui < bytes.length; ui++) {
+      var hx = bytes[ui].toString(16);
+      hex += "%" + (hx.length === 1 ? "0" + hx : hx);
+    }
+    return decodeURIComponent(hex);
+  }
+
+  function utf8BytesStructurallyValid(bytes) {
+    var n = bytes.length;
+    if (n === 1) {
+      return bytes[0] < 0x80;
+    }
+    if (n === 2) {
+      return (bytes[0] & 0xe0) === 0xc0 && bytes[1] >= 0x80 && bytes[1] <= 0xbf;
+    }
+    if (n === 3) {
+      return (
+        (bytes[0] & 0xf0) === 0xe0 &&
+        bytes[1] >= 0x80 &&
+        bytes[1] <= 0xbf &&
+        bytes[2] >= 0x80 &&
+        bytes[2] <= 0xbf
+      );
+    }
+    if (n === 4) {
+      return (
+        (bytes[0] & 0xf8) === 0xf0 &&
+        bytes[1] >= 0x80 &&
+        bytes[1] <= 0xbf &&
+        bytes[2] >= 0x80 &&
+        bytes[2] <= 0xbf &&
+        bytes[3] >= 0x80 &&
+        bytes[3] <= 0xbf
+      );
+    }
+    return false;
+  }
+
+  function tryReadPercentByte(str, pos) {
+    if (pos + 2 >= str.length || str.charCodeAt(pos) !== 37) {
+      return null;
+    }
+    var pair = str.charAt(pos + 1) + str.charAt(pos + 2);
+    if (!HEX_PAIR_RE.test(pair)) {
+      return null;
+    }
+    return { byte: parseInt(pair, 16), next: pos + 3 };
+  }
+
   /**
-   * One tolerant decode round: each valid %XX triplet decodes (longest valid UTF-8 run
-   * from each %); malformed %, partial %2, non-hex %ZZ and bytes like %FF that throw
-   * never abort — they stay literal so valid encodings elsewhere in the span still decode.
+   * One tolerant decode round — O(n): at most one UTF-8 sequence's bytes per % run,
+   * no rescanning triplet chains. Malformed %, %2, %ZZ, invalid lead bytes stay literal.
    */
   function decodePercentTolerantOneRound(str) {
     var out = "";
@@ -359,37 +455,101 @@
         i += 1;
         continue;
       }
-      var tripletCount = 0;
-      var scan = i;
-      while (scan + 2 < str.length && str.charCodeAt(scan) === 37) {
-        var a = str.charAt(scan + 1);
-        var b = str.charAt(scan + 2);
-        if (!HEX_PAIR_RE.test(a + b)) {
-          break;
-        }
-        tripletCount += 1;
-        scan += 3;
-      }
-      var bestLen = 0;
-      var bestDecoded = null;
-      var t;
-      for (t = 1; t <= tripletCount; t++) {
-        try {
-          var chunk = str.substring(i, i + t * 3);
-          var decoded = decodeURIComponent(chunk);
-          bestDecoded = decoded;
-          bestLen = t;
-        } catch (_e) {
-          break;
-        }
-      }
-      if (bestLen > 0 && bestDecoded !== null) {
-        out += bestDecoded;
-        i += bestLen * 3;
-      } else {
+      var b0 = parseInt(h1 + h2, 16);
+      var need = utf8LeadByteLength(b0);
+      if (need === 0) {
         out += str.charAt(i);
         i += 1;
+        continue;
       }
+      if (need === 1) {
+        out += String.fromCharCode(b0);
+        i += 3;
+        continue;
+      }
+      var bytes = [b0];
+      var j = i + 3;
+      while (bytes.length < need) {
+        var cont = tryReadPercentByte(str, j);
+        if (!cont || !utf8ContinuationByte(cont.byte)) {
+          break;
+        }
+        bytes.push(cont.byte);
+        j = cont.next;
+      }
+      if (bytes.length === need && utf8BytesStructurallyValid(bytes)) {
+        try {
+          out += utf8BytesToJsString(bytes);
+          i = j;
+          continue;
+        } catch (_utfErr) {
+          /* fall through — leave literal % */
+        }
+      }
+      out += str.charAt(i);
+      i += 1;
+    }
+    return out;
+  }
+
+  /**
+   * Classification-only: drop malformed percent sequences so they cannot mask an email.
+   * Original wire text is unchanged when the span is not redacted as an email.
+   */
+  function normalizePercentObstaclesForEmailClassification(str) {
+    if (!str || typeof str !== "string") {
+      return str;
+    }
+    var out = "";
+    var i = 0;
+    while (i < str.length) {
+      if (str.charCodeAt(i) !== 37) {
+        out += str.charAt(i);
+        i += 1;
+        continue;
+      }
+      if (i + 2 >= str.length) {
+        i += 1;
+        continue;
+      }
+      var h1 = str.charAt(i + 1);
+      var h2 = str.charAt(i + 2);
+      if (!HEX_PAIR_RE.test(h1 + h2)) {
+        i += 1;
+        continue;
+      }
+      var b0 = parseInt(h1 + h2, 16);
+      var need = utf8LeadByteLength(b0);
+      if (need === 0 || b0 === 0xff) {
+        i += 3;
+        continue;
+      }
+      if (need === 1) {
+        out += String.fromCharCode(b0);
+        i += 3;
+        continue;
+      }
+      var bytes = [b0];
+      var j = i + 3;
+      while (bytes.length < need) {
+        var cont = tryReadPercentByte(str, j);
+        if (!cont || !utf8ContinuationByte(cont.byte)) {
+          break;
+        }
+        bytes.push(cont.byte);
+        j = cont.next;
+      }
+      if (bytes.length === need && utf8BytesStructurallyValid(bytes)) {
+        try {
+          out += utf8BytesToJsString(bytes);
+          i = j;
+          continue;
+        } catch (_e2) {
+          i += 3;
+          continue;
+        }
+      }
+      i += 3;
     }
     return out;
   }
@@ -448,11 +608,12 @@
     if (!decoded || typeof decoded !== "string") {
       return false;
     }
-    if (decoded.indexOf("@") === -1) {
+    var normalized = normalizePercentObstaclesForEmailClassification(decoded);
+    if (!normalized || normalized.indexOf("@") === -1) {
       return false;
     }
-    EMAIL_RE.lastIndex = 0;
-    return EMAIL_RE.test(decoded);
+    EMAIL_CLASSIFICATION_RE.lastIndex = 0;
+    return EMAIL_CLASSIFICATION_RE.test(normalized);
   }
 
   function redactBoundedEncodedEmails(text) {

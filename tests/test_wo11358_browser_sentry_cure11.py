@@ -174,8 +174,8 @@ def test_mutation_cure11_two_arm_regex_restored_leaks_mixed_local_literal_at():
     """Restoring cure-10 split candidate arms must leak percent-local + literal @ specimens."""
     src = SENTRY_JS.read_text(encoding="utf-8")
     unified = (
-        "/[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+-]*)*"
-        "(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+-]*)*)+/gi"
+        "/[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*)*"
+        "(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*)*)+/gi"
     )
     split_arms = (
         "/(?:[A-Za-z0-9._+-]*@[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2})+[A-Za-z0-9._%-]*)"
