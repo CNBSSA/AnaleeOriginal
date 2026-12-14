@@ -1018,10 +1018,7 @@
     }
     if (/^[0-9]+$/.test(core)) {
       var digitLen = core.length;
-      if (
-        digitLen >= PHONE_DIGIT_MIN &&
-        digitLen <= PHONE_DIGIT_MAX
-      ) {
+      if (digitLen >= PHONE_DIGIT_MIN) {
         return true;
       }
       if (/^0\d{9}$/.test(core) || /^\d{13}$/.test(core)) {
