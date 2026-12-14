@@ -381,6 +381,11 @@ def create_app(env=None):
             from services.company_switcher import switcher_template_context
             return switcher_template_context()
 
+        @app.context_processor
+        def _sentry_browser_context():
+            from services.sentry_browser_config import sentry_browser_template_context
+            return sentry_browser_template_context()
+
         @app.before_request
         def _analee_entitlement_gate():
             """Restrict Analee to Practice Club members OR Accountants/Analee
