@@ -664,7 +664,7 @@
     return /%(?:[0-9A-Fa-f]{2})+/.test(span);
   }
 
-  /** O(n) per span — decode/classify only when @ or encoded-@ may be present (not bare % hex runs). */
+  /** O(rounds × len) — any decode depth up to MAX_PERCENT_DECODE_ROUNDS, not an enumerated list. */
   function spanMightContainEmailAt(span) {
     if (!span) {
       return false;
@@ -675,15 +675,24 @@
     if (!emailCandidateSpanMightEncodeAt(span)) {
       return false;
     }
-    var lower = span.toLowerCase();
-    return (
-      lower.indexOf("%40") !== -1 ||
-      lower.indexOf("%2540") !== -1 ||
-      lower.indexOf("%252540") !== -1
-    );
+    var cur = span;
+    for (var round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round++) {
+      if (cur.indexOf("@") !== -1) {
+        return true;
+      }
+      var next = decodePercentTolerantOneRound(cur);
+      if (next === cur) {
+        break;
+      }
+      cur = next;
+    }
+    return false;
   }
 
   var MAX_PLAIN_EMAIL_WIRE_WINDOW = 320;
+  var MAX_EMAIL_CONNECTED_SPAN = 384;
+  var MAX_DOTTED_WIRE_WINDOW = 320;
+  var MAX_PHONE_WIRE_SPAN = 28;
 
   function isPlainEmailWireChar(code) {
     return (
@@ -713,7 +722,6 @@
         out += text.substring(i);
         break;
       }
-      out += text.substring(i, at);
       var left = at;
       var minLeft = at > MAX_PLAIN_EMAIL_WIRE_WINDOW ? at - MAX_PLAIN_EMAIL_WIRE_WINDOW : 0;
       while (left > minLeft && isPlainEmailWireChar(text.charCodeAt(left - 1))) {
@@ -725,10 +733,52 @@
       while (right < maxRight && isPlainEmailWireChar(text.charCodeAt(right))) {
         right += 1;
       }
+      out += text.substring(i, left);
       var chunk = text.substring(left, right);
       EMAIL_RE.lastIndex = 0;
       out += chunk.replace(EMAIL_RE, "[email_redacted]");
       i = right;
+    }
+    return out;
+  }
+
+  function expandEmailCandidateWindow(text, center) {
+    var left = center;
+    var minLeft =
+      center > MAX_PLAIN_EMAIL_WIRE_WINDOW ? center - MAX_PLAIN_EMAIL_WIRE_WINDOW : 0;
+    while (left > minLeft && isEmailCandidateCodeUnit(text.charCodeAt(left - 1))) {
+      left -= 1;
+    }
+    var right = center + 1;
+    var maxRight =
+      right + MAX_PLAIN_EMAIL_WIRE_WINDOW > text.length
+        ? text.length
+        : right + MAX_PLAIN_EMAIL_WIRE_WINDOW;
+    while (right < maxRight && isEmailCandidateCodeUnit(text.charCodeAt(right))) {
+      right += 1;
+    }
+    return { left: left, right: right };
+  }
+
+  function redactOversizeEmailCandidateSpan(span) {
+    var out = "";
+    var k = 0;
+    var slen = span.length;
+    while (k < slen) {
+      var code = span.charCodeAt(k);
+      if (code !== 64 && code !== 37) {
+        out += span.charAt(k);
+        k += 1;
+        continue;
+      }
+      var win = expandEmailCandidateWindow(span, k);
+      var piece = span.substring(win.left, win.right);
+      if (spanMightContainEmailAt(piece) && decodedSpanLooksLikeEmail(piece)) {
+        out += "[email_redacted]";
+      } else {
+        out += piece;
+      }
+      k = win.right;
     }
     return out;
   }
@@ -768,7 +818,9 @@
         j += 1;
       }
       var span = text.substring(i, j);
-      if (spanMightContainEmailAt(span) && decodedSpanLooksLikeEmail(span)) {
+      if (span.length > MAX_EMAIL_CONNECTED_SPAN) {
+        out += redactOversizeEmailCandidateSpan(span);
+      } else if (spanMightContainEmailAt(span) && decodedSpanLooksLikeEmail(span)) {
         out += "[email_redacted]";
       } else {
         out += span;
@@ -779,7 +831,124 @@
   }
 
   function tokenishBoundedEmailPass(text) {
-    return redactBoundedEncodedEmails(text)
+    return redactBoundedEncodedEmails(text);
+  }
+
+  function isPhoneWireChar(code) {
+    return (
+      (code >= 48 && code <= 57) ||
+      code === 43 ||
+      code === 40 ||
+      code === 41 ||
+      code === 32 ||
+      code === 45
+    );
+  }
+
+  function spanLooksLikeInlinePhone(span) {
+    if (!span || span.length > MAX_PHONE_WIRE_SPAN) {
+      return false;
+    }
+    PHONE_RE.lastIndex = 0;
+    if (PHONE_RE.test(span)) {
+      return true;
+    }
+    return segmentIsDigitHeavyPhoneOrId(span);
+  }
+
+  /** Linear digit/separator clusters — spaced SA phones never need 10 consecutive digits. */
+  function redactInlinePhonesBounded(text) {
+    if (!text || typeof text !== "string") {
+      return text;
+    }
+    var out = "";
+    var i = 0;
+    var len = text.length;
+    while (i < len) {
+      if (!isPhoneWireChar(text.charCodeAt(i))) {
+        out += text.charAt(i);
+        i += 1;
+        continue;
+      }
+      var j = i + 1;
+      while (
+        j < len &&
+        isPhoneWireChar(text.charCodeAt(j)) &&
+        j - i <= MAX_PHONE_WIRE_SPAN
+      ) {
+        j += 1;
+      }
+      var span = text.substring(i, j);
+      var lead = 0;
+      while (lead < span.length && span.charCodeAt(lead) === 32) {
+        lead += 1;
+      }
+      var trail = span.length;
+      while (trail > lead && span.charCodeAt(trail - 1) === 32) {
+        trail -= 1;
+      }
+      var core = span.substring(lead, trail);
+      if (core && spanLooksLikeInlinePhone(core)) {
+        out += span.substring(0, lead) + "[phone_redacted]" + span.substring(trail);
+      } else {
+        out += span;
+      }
+      i = j;
+    }
+    return out;
+  }
+
+  function isDottedTokenWireChar(code) {
+    return (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 46 ||
+      code === 95 ||
+      code === 45
+    );
+  }
+
+  function redactChunkDottedTokens(chunk) {
+    var out = chunk;
+    DOTTED_SIGNED_TOKEN_RE.lastIndex = 0;
+    out = out.replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]");
+    DOTTED_TWO_PART_TOKEN_INLINE_RE.lastIndex = 0;
+    out = out.replace(DOTTED_TWO_PART_TOKEN_INLINE_RE, inlineTwoPartTokenReplacer);
+    return out;
+  }
+
+  /** Dotted regexes only on bounded windows around each `.`, never the whole message. */
+  function redactDottedTokensBounded(text) {
+    if (!text || typeof text !== "string" || text.indexOf(".") === -1) {
+      return text;
+    }
+    var out = "";
+    var i = 0;
+    var len = text.length;
+    while (i < len) {
+      var dot = text.indexOf(".", i);
+      if (dot === -1) {
+        out += text.substring(i);
+        break;
+      }
+      var left = dot;
+      var minLeft =
+        dot > MAX_DOTTED_WIRE_WINDOW ? dot - MAX_DOTTED_WIRE_WINDOW : 0;
+      while (left > minLeft && isDottedTokenWireChar(text.charCodeAt(left - 1))) {
+        left -= 1;
+      }
+      var right = dot + 1;
+      var maxRight =
+        right + MAX_DOTTED_WIRE_WINDOW > len ? len : right + MAX_DOTTED_WIRE_WINDOW;
+      while (right < maxRight && isDottedTokenWireChar(text.charCodeAt(right))) {
+        right += 1;
+      }
+      out += text.substring(i, left);
+      out += redactChunkDottedTokens(text.substring(left, right));
+      i = right;
+    }
+    return out;
   }
 
   function redactTokenishAfterBounded(text) {
@@ -796,16 +965,8 @@
       UUID_RE.lastIndex = 0;
       out = out.replace(UUID_RE, "[id_redacted]");
     }
-    if (/\d{10}/.test(out)) {
-      PHONE_RE.lastIndex = 0;
-      out = out.replace(PHONE_RE, "[phone_redacted]");
-    }
-    if (out.indexOf(".") !== -1) {
-      DOTTED_SIGNED_TOKEN_RE.lastIndex = 0;
-      out = out.replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]");
-      DOTTED_TWO_PART_TOKEN_INLINE_RE.lastIndex = 0;
-      out = out.replace(DOTTED_TWO_PART_TOKEN_INLINE_RE, inlineTwoPartTokenReplacer);
-    }
+    out = redactInlinePhonesBounded(out);
+    out = redactDottedTokensBounded(out);
     TOKENISH_RE.lastIndex = 0;
     out = out.replace(TOKENISH_RE, "[token_redacted]");
     SHORT_URLSAFE_SECRET_RE.lastIndex = 0;
