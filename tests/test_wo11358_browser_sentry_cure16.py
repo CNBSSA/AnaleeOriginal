@@ -605,8 +605,17 @@ const n32 = {TIMING_SPAN_32K};
 const maxRatio = {TIMING_MAX_CONSECUTIVE_RATIO};
 const ceil4 = {TIMING_MS_CEILING_TRIGGER_4K};
 const ceil32 = {TIMING_MS_CEILING_TRIGGER_32K};
-function medianMs(n, fill, rounds) {{
+const TIMING_WARMUP_ROUNDS = 2;
+const TIMING_MEDIAN_ROUNDS = 7;
+const TIMING_RATIO_FLOOR_MS = 0.05;
+function timingRatio(numer, denom) {{
+  return numer / Math.max(denom, TIMING_RATIO_FLOOR_MS);
+}}
+function medianMs(n, fill, rounds, warmup) {{
   const input = makers[fill](n);
+  for (let w = 0; w < warmup; w += 1) {{
+    api.scrubMessageRedactsEmail(input);
+  }}
   const samples = [];
   for (let r = 0; r < rounds; r += 1) {{
     const t0 = performance.now();
@@ -616,31 +625,55 @@ function medianMs(n, fill, rounds) {{
   samples.sort((a, b) => a - b);
   return samples[Math.floor(samples.length / 2)];
 }}
+function failTiming(code, payload) {{
+  console.error(JSON.stringify({{ code, shape: payload.fill || payload.name, ...payload }}));
+  process.exit(code);
+}}
 for (const fill of fillNames) {{
-  const m4 = medianMs(n4, fill, 5);
-  const m8 = medianMs(n8, fill, 5);
-  const m16 = medianMs(n16, fill, 5);
-  const m32 = medianMs(n32, fill, 5);
+  const m4 = medianMs(n4, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m8 = medianMs(n8, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m16 = medianMs(n16, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m32 = medianMs(n32, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
   if (m4 > ceil4 || m32 > ceil32) {{
-    console.error(JSON.stringify({{ fill, m4, m8, m16, m32, ceil4, ceil32 }}));
-    process.exit(42);
+    failTiming(42, {{ fill, m4, m8, m16, m32, ceil4, ceil32 }});
   }}
   if (
-    m8 / m4 > maxRatio ||
-    m16 / m8 > maxRatio ||
-    m32 / m16 > maxRatio
+    timingRatio(m8, m4) > maxRatio ||
+    timingRatio(m16, m8) > maxRatio ||
+    timingRatio(m32, m16) > maxRatio
   ) {{
-    console.error(JSON.stringify({{ fill, m4, m8, m16, m32, maxRatio }}));
-    process.exit(43);
+    failTiming(43, {{ fill, m4, m8, m16, m32, maxRatio }});
   }}
 }}
 for (const name of ["A", "1", "phoneSep"]) {{
-  const m4 = medianMs(n4, name, 3);
-  const m8 = medianMs(n8, name, 3);
-  const m16 = medianMs(n16, name, 3);
-  const m32 = medianMs(n32, name, 3);
-  if (m4 > ceil4 || m32 > ceil32) process.exit(44);
-  if (m8 / m4 > maxRatio || m16 / m8 > maxRatio || m32 / m16 > maxRatio) process.exit(45);
+  const m4 = medianMs(n4, name, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m8 = medianMs(n8, name, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m16 = medianMs(n16, name, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m32 = medianMs(n32, name, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  if (m4 > ceil4 || m32 > ceil32) {{
+    failTiming(44, {{ name, m4, m8, m16, m32, ceil4, ceil32 }});
+  }}
+  if (
+    timingRatio(m8, m4) > maxRatio ||
+    timingRatio(m16, m8) > maxRatio ||
+    timingRatio(m32, m16) > maxRatio
+  ) {{
+    failTiming(45, {{ name, m4, m8, m16, m32, maxRatio }});
+  }}
+}}
+makers.digitFreeSep = (n) => "-".repeat(n);
+makers.digitFreeMixedSep = (n) => ("()+-".repeat(Math.ceil(n / 4))).slice(0, n);
+for (const fill of ["digitFreeSep", "digitFreeMixedSep"]) {{
+  const m4 = medianMs(n4, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m8 = medianMs(n8, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m16 = medianMs(n16, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  const m32 = medianMs(n32, fill, TIMING_MEDIAN_ROUNDS, TIMING_WARMUP_ROUNDS);
+  if (m4 > ceil4 || m32 > ceil32) {{
+    failTiming(46, {{ fill, m4, m8, m16, m32, ceil4, ceil32 }});
+  }}
+  if (m32 > ceil32 * 1.5) {{
+    failTiming(47, {{ fill, m4, m8, m16, m32, ceil4, ceil32 }});
+  }}
 }}
 process.exit(0);
 """

@@ -834,15 +834,93 @@
     return redactBoundedEncodedEmails(text);
   }
 
+  function isPhoneWireWhitespace(code) {
+    return code === 32 || code === 9 || code === 10 || code === 13;
+  }
+
   function isPhoneWireChar(code) {
     return (
       (code >= 48 && code <= 57) ||
       code === 43 ||
       code === 40 ||
       code === 41 ||
-      code === 32 ||
+      isPhoneWireWhitespace(code) ||
       code === 45
     );
+  }
+
+  function isIsoDateCore(core) {
+    if (!core || core.length !== 10) {
+      return false;
+    }
+    return (
+      core.charCodeAt(4) === 45 &&
+      core.charCodeAt(7) === 45 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(core)
+    );
+  }
+
+  function normalizePhoneWireCompact(core) {
+    return core.replace(/[\s\t\n\r\-()]/g, "");
+  }
+
+  function phoneWireCoreIsSpacedSingleDigits(core) {
+    return /^(\d\s+)+\d$/.test(core) && !/^0\d{2}\s\d{3}\s\d{4}$/.test(core);
+  }
+
+  /** One phone or SA ID — whole number, not a shortest-prefix match. */
+  function phoneWireCoreIsComplete(core) {
+    if (!core || isIsoDateCore(core)) {
+      return false;
+    }
+    if (phoneWireCoreIsSpacedSingleDigits(core)) {
+      return false;
+    }
+    if (/^0\s+\d/.test(core)) {
+      return false;
+    }
+    var compact = normalizePhoneWireCompact(core);
+    if (/^0\d{9}$/.test(core) || /^0\d{2}\s\d{3}\s\d{4}$/.test(core)) {
+      return true;
+    }
+    if (/^\d{13}$/.test(core)) {
+      return true;
+    }
+    if (core.charAt(0) === "+" || compact.charAt(0) === "+") {
+      return /^\+27\d{9}$/.test(compact);
+    }
+    if (/^[1-9]\d{9,11}$/.test(compact)) {
+      return false;
+    }
+    if (/^[0-9]+$/.test(core)) {
+      if (/^0\d{9}$/.test(core) || /^\d{13}$/.test(core)) {
+        return true;
+      }
+      if (core.length === 9 && /^0/.test(core)) {
+        PHONE_RE.lastIndex = 0;
+        var partialNine = PHONE_RE.exec(core);
+        if (partialNine && partialNine[0] === core) {
+          return true;
+        }
+      }
+      return false;
+    }
+    PHONE_RE.lastIndex = 0;
+    var m = PHONE_RE.exec(core);
+    if (m && m[0] === core) {
+      return true;
+    }
+    return false;
+  }
+
+  function phoneWireClusterHasDigit(span) {
+    for (var ci = 0; ci < span.length; ci += 1) {
+      var cc = span.charCodeAt(ci);
+      if (cc >= 48 && cc <= 57) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function spanLooksLikeInlinePhone(span) {
@@ -858,26 +936,87 @@
 
   function trimPhoneWireCore(span) {
     var lead = 0;
-    while (lead < span.length && span.charCodeAt(lead) === 32) {
+    while (lead < span.length && isPhoneWireWhitespace(span.charCodeAt(lead))) {
       lead += 1;
     }
     var trail = span.length;
-    while (trail > lead && span.charCodeAt(trail - 1) === 32) {
+    while (trail > lead && isPhoneWireWhitespace(span.charCodeAt(trail - 1))) {
       trail -= 1;
     }
     return { lead: lead, trail: trail, core: span.substring(lead, trail) };
   }
 
-  /** O(cluster × MAX_PHONE_WIRE_SPAN) — every phone/ID inside a long digit/separator run. */
+  function redactSpaceSeparatedCompactPhoneTokens(span) {
+    var trimmed = trimPhoneWireCore(span);
+    if (!trimmed.core) {
+      return null;
+    }
+    var parts = trimmed.core.split(/ +/);
+    if (parts.length < 2) {
+      return null;
+    }
+    var markers = [];
+    for (var pi = 0; pi < parts.length; pi += 1) {
+      if (!parts[pi]) {
+        return null;
+      }
+      if (!/^0\d{9}$/.test(parts[pi]) && !/^\d{13}$/.test(parts[pi])) {
+        return null;
+      }
+      markers.push("[phone_redacted]");
+    }
+    return (
+      span.substring(0, trimmed.lead) +
+      markers.join(" ") +
+      span.substring(trimmed.trail)
+    );
+  }
+
+  function redactSpaceSeparatedPlus27Phones(span) {
+    var trimmed = trimPhoneWireCore(span);
+    if (!trimmed.core || trimmed.core.indexOf("+27") === -1) {
+      return null;
+    }
+    var re = /\+27 \d{2} \d{3} \d{4}/g;
+    var hits = trimmed.core.match(re);
+    if (!hits || hits.length < 2) {
+      return null;
+    }
+    if (hits.join(" ") !== trimmed.core) {
+      return null;
+    }
+    var markers = [];
+    for (var hi = 0; hi < hits.length; hi += 1) {
+      markers.push("[phone_redacted]");
+    }
+    return (
+      span.substring(0, trimmed.lead) +
+      markers.join(" ") +
+      span.substring(trimmed.trail)
+    );
+  }
+
+  /** O(cluster × MAX_PHONE_WIRE_SPAN) — every whole phone/ID inside a long digit/separator run. */
   function redactPhoneWireCluster(span) {
     if (!span) {
       return span;
+    }
+    if (!phoneWireClusterHasDigit(span)) {
+      return span;
+    }
+    var compactTokens = redactSpaceSeparatedCompactPhoneTokens(span);
+    if (compactTokens) {
+      return compactTokens;
+    }
+    var plus27Tokens = redactSpaceSeparatedPlus27Phones(span);
+    if (plus27Tokens) {
+      return plus27Tokens;
     }
     var trimmed = trimPhoneWireCore(span);
     if (
       trimmed.core &&
       span.length <= MAX_PHONE_WIRE_SPAN &&
-      spanLooksLikeInlinePhone(trimmed.core)
+      phoneWireCoreIsComplete(trimmed.core)
     ) {
       return (
         span.substring(0, trimmed.lead) +
@@ -889,14 +1028,19 @@
     var pos = 0;
     var slen = span.length;
     while (pos < slen) {
+      if (pos + 10 <= slen && isIsoDateCore(span.substring(pos, pos + 10))) {
+        out += span.substring(pos, pos + 10);
+        pos += 10;
+        continue;
+      }
       var code = span.charCodeAt(pos);
       if (!isPhoneWireChar(code)) {
         out += span.charAt(pos);
         pos += 1;
         continue;
       }
-      if (code === 32) {
-        out += " ";
+      if (isPhoneWireWhitespace(code)) {
+        out += span.charAt(pos);
         pos += 1;
         continue;
       }
@@ -907,7 +1051,7 @@
       }
       for (var end = pos + 1; end <= maxEnd; end += 1) {
         var piece = trimPhoneWireCore(span.substring(pos, end));
-        if (piece.core && spanLooksLikeInlinePhone(piece.core)) {
+        if (piece.core && phoneWireCoreIsComplete(piece.core)) {
           bestEnd = end;
           break;
         }
