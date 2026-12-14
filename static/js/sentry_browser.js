@@ -686,7 +686,7 @@
       }
       cur = next;
     }
-    return false;
+    return cur.indexOf("@") !== -1;
   }
 
   var MAX_PLAIN_EMAIL_WIRE_WINDOW = 320;
@@ -856,6 +856,77 @@
     return segmentIsDigitHeavyPhoneOrId(span);
   }
 
+  function trimPhoneWireCore(span) {
+    var lead = 0;
+    while (lead < span.length && span.charCodeAt(lead) === 32) {
+      lead += 1;
+    }
+    var trail = span.length;
+    while (trail > lead && span.charCodeAt(trail - 1) === 32) {
+      trail -= 1;
+    }
+    return { lead: lead, trail: trail, core: span.substring(lead, trail) };
+  }
+
+  /** O(cluster × MAX_PHONE_WIRE_SPAN) — every phone/ID inside a long digit/separator run. */
+  function redactPhoneWireCluster(span) {
+    if (!span) {
+      return span;
+    }
+    var trimmed = trimPhoneWireCore(span);
+    if (
+      trimmed.core &&
+      span.length <= MAX_PHONE_WIRE_SPAN &&
+      spanLooksLikeInlinePhone(trimmed.core)
+    ) {
+      return (
+        span.substring(0, trimmed.lead) +
+        "[phone_redacted]" +
+        span.substring(trimmed.trail)
+      );
+    }
+    var out = "";
+    var pos = 0;
+    var slen = span.length;
+    while (pos < slen) {
+      var code = span.charCodeAt(pos);
+      if (!isPhoneWireChar(code)) {
+        out += span.charAt(pos);
+        pos += 1;
+        continue;
+      }
+      if (code === 32) {
+        out += " ";
+        pos += 1;
+        continue;
+      }
+      var bestEnd = -1;
+      var maxEnd = pos + MAX_PHONE_WIRE_SPAN;
+      if (maxEnd > slen) {
+        maxEnd = slen;
+      }
+      for (var end = pos + 1; end <= maxEnd; end += 1) {
+        var piece = trimPhoneWireCore(span.substring(pos, end));
+        if (piece.core && spanLooksLikeInlinePhone(piece.core)) {
+          bestEnd = end;
+          break;
+        }
+      }
+      if (bestEnd !== -1) {
+        var matched = trimPhoneWireCore(span.substring(pos, bestEnd));
+        out +=
+          span.substring(pos, pos + matched.lead) +
+          "[phone_redacted]" +
+          span.substring(pos + matched.trail, bestEnd);
+        pos = bestEnd;
+      } else {
+        out += span.charAt(pos);
+        pos += 1;
+      }
+    }
+    return out;
+  }
+
   /** Linear digit/separator clusters — spaced SA phones never need 10 consecutive digits. */
   function redactInlinePhonesBounded(text) {
     if (!text || typeof text !== "string") {
@@ -871,28 +942,10 @@
         continue;
       }
       var j = i + 1;
-      while (
-        j < len &&
-        isPhoneWireChar(text.charCodeAt(j)) &&
-        j - i <= MAX_PHONE_WIRE_SPAN
-      ) {
+      while (j < len && isPhoneWireChar(text.charCodeAt(j))) {
         j += 1;
       }
-      var span = text.substring(i, j);
-      var lead = 0;
-      while (lead < span.length && span.charCodeAt(lead) === 32) {
-        lead += 1;
-      }
-      var trail = span.length;
-      while (trail > lead && span.charCodeAt(trail - 1) === 32) {
-        trail -= 1;
-      }
-      var core = span.substring(lead, trail);
-      if (core && spanLooksLikeInlinePhone(core)) {
-        out += span.substring(0, lead) + "[phone_redacted]" + span.substring(trail);
-      } else {
-        out += span;
-      }
+      out += redactPhoneWireCluster(text.substring(i, j));
       i = j;
     }
     return out;

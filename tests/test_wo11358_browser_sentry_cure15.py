@@ -609,16 +609,8 @@ def _cure15_cure14_quadratic_scrub_mutant(src: str) -> str:
       UUID_RE.lastIndex = 0;
       out = out.replace(UUID_RE, "[id_redacted]");
     }
-    if (/\\d{10}/.test(out)) {
-      PHONE_RE.lastIndex = 0;
-      out = out.replace(PHONE_RE, "[phone_redacted]");
-    }
-    if (out.indexOf(".") !== -1) {
-      DOTTED_SIGNED_TOKEN_RE.lastIndex = 0;
-      out = out.replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]");
-      DOTTED_TWO_PART_TOKEN_INLINE_RE.lastIndex = 0;
-      out = out.replace(DOTTED_TWO_PART_TOKEN_INLINE_RE, inlineTwoPartTokenReplacer);
-    }
+    out = redactInlinePhonesBounded(out);
+    out = redactDottedTokensBounded(out);
     TOKENISH_RE.lastIndex = 0;
     out = out.replace(TOKENISH_RE, "[token_redacted]");
     SHORT_URLSAFE_SECRET_RE.lastIndex = 0;
