@@ -32,6 +32,7 @@ def _run_node_snippet(script: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=False,
+        timeout=NODE_SNIPPET_TIMEOUT_S,
     )
 
 
@@ -160,6 +161,7 @@ CURE20_NON_MUTATION_PYTEST_K = "not test_cure20_external_mutation"
 CURE20_NON_MUTATION_TEST_COUNT = 9
 
 CURE20_EXTERNAL_MUTATION_PYTEST_TIMEOUT_S = 120
+NODE_SNIPPET_TIMEOUT_S = 120
 
 
 def _pairs_gate_script(pairs: list[tuple[str, str]]) -> str:
@@ -312,33 +314,19 @@ def _mutant_whitespace_ascii_only(src: str) -> str:
 
 
 def _mutant_digit_run_tail_leak(src: str) -> str:
-    needle = """    if (core.charAt(0) === "+" || compact.charAt(0) === "+") {
-      return /^\\+27\\d{9}$/.test(compact);
-    }
-    if (/^[0-9]+$/.test(core)) {"""
-    insert = """    if (core.charAt(0) === "+" || compact.charAt(0) === "+") {
-      return /^\\+27\\d{9}$/.test(compact);
-    }
-    if (/^[1-9]\\d{9,11}$/.test(compact)) {
-      return false;
-    }
-    if (/^[0-9]+$/.test(core)) {"""
-    if needle not in src:
-        pytest.fail("cure-20 digit-run mutant anchor not found")
-    mutant = src.replace(needle, insert, 1)
-    block_old = """        if (digitRunEnd > bestEnd) {
-          var digitOnlyCore = span.substring(pos, digitRunEnd);
-          if (
-            /^[0-9]+$/.test(digitOnlyCore) &&
-            phoneWireCoreIsRedactable(digitOnlyCore)
-          ) {
-            bestEnd = digitRunEnd;
-          }
-        }
-"""
-    if block_old not in mutant:
-        pytest.fail("cure-20 digit-run extension anchor not found")
-    return mutant.replace(block_old, "", 1)
+    """Restore pre-cure21 PHONE_DIGIT_MAX cap so 16–21-digit runs leak tails again."""
+    old = """      if (digitLen >= PHONE_DIGIT_MIN) {
+        return true;
+      }"""
+    new = """      if (
+        digitLen >= PHONE_DIGIT_MIN &&
+        digitLen <= PHONE_DIGIT_MAX
+      ) {
+        return true;
+      }"""
+    if old not in src:
+        pytest.fail("cure-21 digit-run mutant anchor not found in phoneWireCoreIsComplete")
+    return src.replace(old, new, 1)
 
 
 def _mutant_mixed_segmentation_shortest(src: str) -> str:
@@ -376,10 +364,9 @@ CURE20_EXTERNAL_MUTATION_SPECS: list[tuple[str, str, int, list[str]]] = [
     (
         "digit_run_tail",
         "M-DIG",
-        2,
+        1,
         [
             "test_cure20_gate_contiguous_digit_runs_whole",
-            "test_cure20_gate_exact_output_specimens",
         ],
     ),
     (
