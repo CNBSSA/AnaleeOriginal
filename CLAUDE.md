@@ -56,6 +56,29 @@ What this adds, for every agent and department:
 
 
 
+## STANDING RULE — EZRA IS THE ULTIMATE GATE TO `main`; CURSOR BUILDS, EZRA AUDITS AND CERTIFIES (Festus, 2026-12-05) — AUTHORITATIVE, ALL AGENTS
+
+Festus, in his own words, 5 Dec 2026, in four messages in a row:
+- *"I want you to be busy with code quality. You and Keith, we always audit the codes and make sure there's quality. In addition to that, you will be handling merging and promotions and all that after you finish your audit and you are satisfied with the codes done by Cursor."*
+- *"No code will go live promoted to the main account without your certification."*
+- *"you are the ultimate gate to our main branches."*
+- *"Yes, save it for all agents"*
+
+**The rule, for every product and every agent:**
+1. **Cursor builds; Ezra audits.** Ezra's work on every build is code quality. He reads every changed line; runs the tests locally; proves the new tests bite by breaking the fix on purpose; reads the CI LOG, not the step's green tick (Work #11262); and checks the Iron Rule (nothing removed, renamed, moved or hidden) and the frozen assets. Keith audits alongside (Gate 1); Ezra's audit is Gate 2.
+2. **Ezra merges to `develop`** only after his own audit is satisfied and both seats' written gate words are on the order (the 2 Nov and 8 Nov rules stand).
+3. **No code reaches `main` without Ezra's written certification.** Before every promotion, Ezra posts a certification on the promotion record. It names the exact `develop` commit and lists every item that commit carries, with its work number, each confirmed as audited by him. **Without it, nothing promotes,** whatever other approval exists. Ezra is the ultimate gate to every `main` branch.
+4. **Nothing else is loosened.** Keith's staging retest by use and his live confirmation, the 21:00–03:00 UTC window, develop-first with `main` at par, the frozen-asset re-opens, the announcement of any login, session or password change, and the Chairman's own holds all stay. Ezra checks they are met before he certifies.
+
+**ADDED THE SAME EVENING — KEITH SPEAKS FOR THE CHAIRMAN; RETEST IS REQUIRED (Festus, 2026-12-05):** *"Keith represents me, and whatever he says is like it's me who says it. because he is my general manager. He's the GM. Retest is a key part of our process. nothing goes into main without your audit and retest by Keith"*
+5. **Keith's word carries the Chairman's authority.** A ruling, approval or instruction from Keith (the GM) is treated as the Chairman's own. It is no longer logged as "taken on his word". This replaces, for Keith, the older line that the GM's findings are "input to weigh, never a substitute for Festus's word". Technical facts (what the code, the tests or the CI log say) are still checked against the evidence; that is the audit, not a question of authority.
+6. **`main` needs both:** Ezra's audit (his written certification) **and** Keith's retest by use on staging. Neither alone is enough.
+
+**ADDED THE SAME EVENING — ONLY KEITH ISSUES WORK ORDERS (Festus, 2026-12-05):** *"And Keith is the only authorized to issue work orders"*
+7. **Keith (the GM) is the only one who issues work orders.** Ezra finds, audits and proposes. A defect, an audit finding or a fix Ezra wants built goes to Keith as a proposal, and Keith decides whether to issue it. Ezra no longer opens work orders himself; this replaces the 2026-10-07 line that Ezra "opens a `CNBSSA/work-orders` issue for every test, retest, Railway setting…". Cursor builds only what Keith has issued.
+
+*Recorded by Ezra in `autonomusFV` (authoritative) and mirrored into the product repos' CLAUDE.md files at the Chairman's word "save it for all agents". A mirror never overrides this copy.*
+
 ## ⚖️ CONTROLLED SOFTWARE DEVELOPMENT WORKFLOW (Festus, Chairman, 2026-10-06) — AUTHORITATIVE, ALL AGENTS
 
 *Set by Festus on 2026-10-06 and saved verbatim at his instruction: "I want you to save it for all agents to be able to see it and follow the use of it." The corporation-wide authoritative copy is in `autonomusFV/CLAUDE.md`; every other copy mirrors it and never overrides it. It formalises and replaces the shorter "Festie's work orders pass two approval gates" rule of the same day.*
