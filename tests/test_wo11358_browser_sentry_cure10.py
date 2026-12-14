@@ -242,8 +242,8 @@ process.exit(28);
 def test_mutation_cure10_bounded_email_disabled_leaks_no_dot_specimen():
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "    return redactBoundedEncodedEmails(text)\n",
-        "    return text\n",
+        "    return redactBoundedEncodedEmails(text);\n",
+        "    return text;\n",
         1,
     )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure10_m_bounded_email.js"

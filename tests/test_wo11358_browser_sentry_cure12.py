@@ -233,15 +233,22 @@ process.exit(0);
 def test_mutation_cure12_all_or_nothing_decodeURIComponent_leaks_malformed_forms():
     """Restoring cure-11 all-or-nothing decode must leak every malformed specimen (exact tally)."""
     src = SENTRY_JS.read_text(encoding="utf-8")
-    pct_start = src.index("  function decodePercentTolerantOneRound(str) {")
-    norm_start = src.index(
-        "  function normalizePercentObstaclesForEmailClassification(str) {", pct_start
-    )
-    decode_seg_start = src.index(
-        "  function decodeSegmentForClassification(seg) {", norm_start
-    )
-    safe_start = src.index("  function safePercentDecode(seg) {", decode_seg_start)
-    old_block = """  /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
+    shipped_decode_seg = """  /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
+  function decodeSegmentForClassification(seg) {
+    if (!seg || typeof seg !== "string") {
+      return seg;
+    }
+    var current = seg;
+    for (var round = 0; round < MAX_PERCENT_DECODE_ROUNDS; round++) {
+      var next = decodePercentTolerantOneRound(current);
+      if (next === current) {
+        break;
+      }
+      current = next;
+    }
+    return current;
+  }"""
+    all_or_nothing_decode_seg = """  /** Repeated decode for segment sensitivity checks only — path `+` is not mapped to space. */
   function decodeSegmentForClassification(seg) {
     if (!seg || typeof seg !== "string") {
       return seg;
@@ -260,12 +267,10 @@ def test_mutation_cure12_all_or_nothing_decodeURIComponent_leaks_malformed_forms
       current = next;
     }
     return current;
-  }
-
-"""
-    mutant = (
-        src[:pct_start] + src[norm_start:decode_seg_start] + old_block + src[safe_start:]
-    )
+  }"""
+    if shipped_decode_seg not in src:
+        pytest.fail("cure-12 all-or-nothing decode mutant anchor not found in shipped JS")
+    mutant = src.replace(shipped_decode_seg, all_or_nothing_decode_seg, 1)
     mutant = mutant.replace(
         "    var normalized = normalizePercentObstaclesForEmailClassification(decoded);\n",
         "    var normalized = decoded;\n",
