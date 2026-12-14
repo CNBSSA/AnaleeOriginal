@@ -860,8 +860,34 @@
     );
   }
 
+  function coreContainsEmbeddedIsoDate(core) {
+    if (!core || core.length < 10) {
+      return false;
+    }
+    for (var di = 0; di <= core.length - 10; di += 1) {
+      if (isIsoDateCore(core.substring(di, di + 10))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isoDateStartInSpan(span, from, before) {
+    var limit = before < span.length ? before : span.length;
+    for (var ip = from; ip + 10 <= limit; ip += 1) {
+      if (isIsoDateCore(span.substring(ip, ip + 10))) {
+        return ip;
+      }
+    }
+    return -1;
+  }
+
   function normalizePhoneWireCompact(core) {
     return core.replace(/[\s\t\n\r\-()]/g, "");
+  }
+
+  function collapsePhoneWireWhitespace(core) {
+    return core.replace(/[\s\t\n\r]+/g, " ").replace(/ +/g, " ").trim();
   }
 
   function phoneWireCoreIsSpacedSingleDigits(core) {
@@ -880,7 +906,8 @@
       return false;
     }
     var compact = normalizePhoneWireCompact(core);
-    if (/^0\d{9}$/.test(core) || /^0\d{2}\s\d{3}\s\d{4}$/.test(core)) {
+    var spacedCore = collapsePhoneWireWhitespace(core);
+    if (/^0\d{9}$/.test(core) || /^0\d{2}\s\d{3}\s\d{4}$/.test(spacedCore)) {
       return true;
     }
     if (/^\d{13}$/.test(core)) {
@@ -896,18 +923,33 @@
       if (/^0\d{9}$/.test(core) || /^\d{13}$/.test(core)) {
         return true;
       }
-      if (core.length === 9 && /^0/.test(core)) {
-        PHONE_RE.lastIndex = 0;
-        var partialNine = PHONE_RE.exec(core);
-        if (partialNine && partialNine[0] === core) {
-          return true;
-        }
+      PHONE_RE.lastIndex = 0;
+      var numOnlyPhone = PHONE_RE.exec(core);
+      if (numOnlyPhone && numOnlyPhone[0] === core) {
+        return true;
       }
       return false;
     }
     PHONE_RE.lastIndex = 0;
     var m = PHONE_RE.exec(core);
     if (m && m[0] === core) {
+      return true;
+    }
+    return false;
+  }
+
+  /** Whole redactable unit — complete phone/ID or digit-heavy spaced-single-digit run (cure17 matrix). */
+  function phoneWireCoreIsRedactable(core) {
+    if (!core || isIsoDateCore(core)) {
+      return false;
+    }
+    if (coreContainsEmbeddedIsoDate(core)) {
+      return false;
+    }
+    if (phoneWireCoreIsComplete(core)) {
+      return true;
+    }
+    if (phoneWireCoreIsSpacedSingleDigits(core) && segmentIsDigitHeavyPhoneOrId(core)) {
       return true;
     }
     return false;
@@ -951,7 +993,7 @@
     if (!trimmed.core) {
       return null;
     }
-    var parts = trimmed.core.split(/ +/);
+    var parts = trimmed.core.split(/\s+/);
     if (parts.length < 2) {
       return null;
     }
@@ -1016,7 +1058,7 @@
     if (
       trimmed.core &&
       span.length <= MAX_PHONE_WIRE_SPAN &&
-      phoneWireCoreIsComplete(trimmed.core)
+      phoneWireCoreIsRedactable(trimmed.core)
     ) {
       return (
         span.substring(0, trimmed.lead) +
@@ -1027,6 +1069,13 @@
     var out = "";
     var pos = 0;
     var slen = span.length;
+    var isoStarts = [];
+    for (var ii = 0; ii + 10 <= slen; ii += 1) {
+      if (isIsoDateCore(span.substring(ii, ii + 10))) {
+        isoStarts.push(ii);
+      }
+    }
+    var isoIdx = 0;
     while (pos < slen) {
       if (pos + 10 <= slen && isIsoDateCore(span.substring(pos, pos + 10))) {
         out += span.substring(pos, pos + 10);
@@ -1039,7 +1088,8 @@
         pos += 1;
         continue;
       }
-      if (isPhoneWireWhitespace(code)) {
+      var startsNumber = (code >= 48 && code <= 57) || code === 43;
+      if (!startsNumber) {
         out += span.charAt(pos);
         pos += 1;
         continue;
@@ -1049,24 +1099,57 @@
       if (maxEnd > slen) {
         maxEnd = slen;
       }
+      while (isoIdx < isoStarts.length && isoStarts[isoIdx] < pos) {
+        isoIdx += 1;
+      }
+      var nextIso = isoIdx < isoStarts.length ? isoStarts[isoIdx] : -1;
+      if (nextIso !== -1 && nextIso > pos && nextIso < maxEnd) {
+        maxEnd = nextIso;
+      }
       for (var end = pos + 1; end <= maxEnd; end += 1) {
         var piece = trimPhoneWireCore(span.substring(pos, end));
-        if (piece.core && phoneWireCoreIsComplete(piece.core)) {
+        if (
+          piece.core &&
+          phoneWireCoreIsRedactable(piece.core) &&
+          piece.trail === end - pos
+        ) {
+          if (phoneWireCoreIsSpacedSingleDigits(piece.core) && end < slen) {
+            var nextDigitCode = span.charCodeAt(end);
+            if (nextDigitCode >= 48 && nextDigitCode <= 57) {
+              continue;
+            }
+          }
           bestEnd = end;
-          break;
         }
       }
       if (bestEnd !== -1) {
-        var matched = trimPhoneWireCore(span.substring(pos, bestEnd));
+        var matchedSlice = trimPhoneWireCore(span.substring(pos, bestEnd));
         out +=
-          span.substring(pos, pos + matched.lead) +
+          span.substring(pos, pos + matchedSlice.lead) +
           "[phone_redacted]" +
-          span.substring(pos + matched.trail, bestEnd);
+          span.substring(pos + matchedSlice.trail, bestEnd);
         pos = bestEnd;
-      } else {
-        out += span.charAt(pos);
-        pos += 1;
+        while (pos < slen && isPhoneWireWhitespace(span.charCodeAt(pos))) {
+          var wsEnd = pos;
+          while (wsEnd < slen && isPhoneWireWhitespace(span.charCodeAt(wsEnd))) {
+            wsEnd += 1;
+          }
+          var nextCode = wsEnd < slen ? span.charCodeAt(wsEnd) : 0;
+          if (
+            (nextCode >= 48 && nextCode <= 57) ||
+            nextCode === 43
+          ) {
+            out += " ";
+            pos = wsEnd;
+            break;
+          }
+          out += span.substring(pos, wsEnd);
+          pos = wsEnd;
+        }
+        continue;
       }
+      out += span.charAt(pos);
+      pos += 1;
     }
     return out;
   }

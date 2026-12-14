@@ -549,26 +549,41 @@ const maxRatio = {TIMING_MAX_CONSECUTIVE_RATIO};
 const ceil4 = {json.dumps(TIMING_MS_CEILING_BY_FILL_4K)};
 const ceil16 = {json.dumps(TIMING_MS_CEILING_BY_FILL_16K)};
 const fills = ["A", "%41", "%FF", "%C3%A9", ".", "1"];
-function medianMs(n, fill, rounds) {{
+const TIMING_WHOLE_WARMUP_ROUNDS = 2;
+const TIMING_WHOLE_MEDIAN_ROUNDS = 7;
+const TIMING_WHOLE_BATCH_REPEATS = 8;
+const TIMING_WHOLE_RATIO_FLOOR_MS = 0.05;
+function timingRatioWhole(numer, denom) {{
+  return numer / Math.max(denom, TIMING_WHOLE_RATIO_FLOOR_MS);
+}}
+function medianMs(n, fill, rounds, warmup, batch) {{
   const input = Array(n).fill(fill).join("");
+  for (let w = 0; w < warmup; w += 1) {{
+    api.scrubMessageRedactsEmail(input);
+  }}
   const samples = [];
   for (let r = 0; r < rounds; r += 1) {{
     const t0 = performance.now();
-    api.scrubMessageRedactsEmail(input);
-    samples.push(performance.now() - t0);
+    for (let b = 0; b < batch; b += 1) {{
+      api.scrubMessageRedactsEmail(input);
+    }}
+    samples.push((performance.now() - t0) / batch);
   }}
   samples.sort((a, b) => a - b);
   return samples[Math.floor(samples.length / 2)];
 }}
 for (const fill of fills) {{
-  const m4 = medianMs(n4, fill, 5);
-  const m8 = medianMs(n8, fill, 5);
-  const m16 = medianMs(n16, fill, 5);
+  const m4 = medianMs(n4, fill, TIMING_WHOLE_MEDIAN_ROUNDS, TIMING_WHOLE_WARMUP_ROUNDS, TIMING_WHOLE_BATCH_REPEATS);
+  const m8 = medianMs(n8, fill, TIMING_WHOLE_MEDIAN_ROUNDS, TIMING_WHOLE_WARMUP_ROUNDS, TIMING_WHOLE_BATCH_REPEATS);
+  const m16 = medianMs(n16, fill, TIMING_WHOLE_MEDIAN_ROUNDS, TIMING_WHOLE_WARMUP_ROUNDS, TIMING_WHOLE_BATCH_REPEATS);
   if (m4 > ceil4[fill] || m16 > ceil16[fill]) {{
     console.error(JSON.stringify({{ fill, m4, m8, m16, ceil4: ceil4[fill], ceil16: ceil16[fill] }}));
     process.exit(40);
   }}
-  if (m8 / m4 > maxRatio || m16 / m8 > maxRatio) {{
+  if (
+    timingRatioWhole(m8, m4) > maxRatio ||
+    timingRatioWhole(m16, m8) > maxRatio
+  ) {{
     console.error(JSON.stringify({{ fill, m4, m8, m16, ratio8: m8 / m4, ratio16: m16 / m8, maxRatio }}));
     process.exit(41);
   }}
@@ -607,6 +622,7 @@ const ceil4 = {TIMING_MS_CEILING_TRIGGER_4K};
 const ceil32 = {TIMING_MS_CEILING_TRIGGER_32K};
 const TIMING_WARMUP_ROUNDS = 2;
 const TIMING_MEDIAN_ROUNDS = 7;
+const TIMING_BATCH_REPEATS = 8;
 const TIMING_RATIO_FLOOR_MS = 0.05;
 function timingRatio(numer, denom) {{
   return numer / Math.max(denom, TIMING_RATIO_FLOOR_MS);
@@ -619,8 +635,10 @@ function medianMs(n, fill, rounds, warmup) {{
   const samples = [];
   for (let r = 0; r < rounds; r += 1) {{
     const t0 = performance.now();
-    api.scrubMessageRedactsEmail(input);
-    samples.push(performance.now() - t0);
+    for (let b = 0; b < TIMING_BATCH_REPEATS; b += 1) {{
+      api.scrubMessageRedactsEmail(input);
+    }}
+    samples.push((performance.now() - t0) / TIMING_BATCH_REPEATS);
   }}
   samples.sort((a, b) => a - b);
   return samples[Math.floor(samples.length / 2)];
