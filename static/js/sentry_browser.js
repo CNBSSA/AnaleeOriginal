@@ -664,6 +664,75 @@
     return /%(?:[0-9A-Fa-f]{2})+/.test(span);
   }
 
+  /** O(n) per span — decode/classify only when @ or encoded-@ may be present (not bare % hex runs). */
+  function spanMightContainEmailAt(span) {
+    if (!span) {
+      return false;
+    }
+    if (span.indexOf("@") !== -1) {
+      return true;
+    }
+    if (!emailCandidateSpanMightEncodeAt(span)) {
+      return false;
+    }
+    var lower = span.toLowerCase();
+    return (
+      lower.indexOf("%40") !== -1 ||
+      lower.indexOf("%2540") !== -1 ||
+      lower.indexOf("%252540") !== -1
+    );
+  }
+
+  var MAX_PLAIN_EMAIL_WIRE_WINDOW = 320;
+
+  function isPlainEmailWireChar(code) {
+    return (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 46 ||
+      code === 64 ||
+      code === 95 ||
+      code === 37 ||
+      code === 43 ||
+      code === 45
+    );
+  }
+
+  /** Run EMAIL_RE only on bounded windows around each @ — never across a long message. */
+  function redactPlainAsciiEmailsBounded(text) {
+    if (!text || typeof text !== "string" || text.indexOf("@") === -1) {
+      return text;
+    }
+    var out = "";
+    var i = 0;
+    var len = text.length;
+    while (i < len) {
+      var at = text.indexOf("@", i);
+      if (at === -1) {
+        out += text.substring(i);
+        break;
+      }
+      out += text.substring(i, at);
+      var left = at;
+      var minLeft = at > MAX_PLAIN_EMAIL_WIRE_WINDOW ? at - MAX_PLAIN_EMAIL_WIRE_WINDOW : 0;
+      while (left > minLeft && isPlainEmailWireChar(text.charCodeAt(left - 1))) {
+        left -= 1;
+      }
+      var right = at + 1;
+      var maxRight =
+        right + MAX_PLAIN_EMAIL_WIRE_WINDOW > len ? len : right + MAX_PLAIN_EMAIL_WIRE_WINDOW;
+      while (right < maxRight && isPlainEmailWireChar(text.charCodeAt(right))) {
+        right += 1;
+      }
+      var chunk = text.substring(left, right);
+      EMAIL_RE.lastIndex = 0;
+      out += chunk.replace(EMAIL_RE, "[email_redacted]");
+      i = right;
+    }
+    return out;
+  }
+
   function decodedSpanLooksLikeEmail(candidate) {
     if (!candidate) {
       return false;
@@ -680,7 +749,7 @@
     return EMAIL_CLASSIFICATION_RE.test(normalized);
   }
 
-  /** O(n) connected-span scan — same redaction contract as the former candidate regex. */
+  /** O(n) connected-span scan; whole-message scrub stays linear via bounded @ windows + regex guards. */
   function redactBoundedEncodedEmails(text) {
     if (!text || typeof text !== "string") {
       return text;
@@ -699,10 +768,7 @@
         j += 1;
       }
       var span = text.substring(i, j);
-      if (
-        emailCandidateSpanMightEncodeAt(span) &&
-        decodedSpanLooksLikeEmail(span)
-      ) {
+      if (spanMightContainEmailAt(span) && decodedSpanLooksLikeEmail(span)) {
         out += "[email_redacted]";
       } else {
         out += span;
@@ -712,24 +778,51 @@
     return out;
   }
 
+  function tokenishBoundedEmailPass(text) {
+    return redactBoundedEncodedEmails(text)
+  }
+
+  function redactTokenishAfterBounded(text) {
+    var out = redactPlainAsciiEmailsBounded(text);
+    if (/https?:\/\//i.test(out)) {
+      URL_INLINE_RE.lastIndex = 0;
+      out = out.replace(URL_INLINE_RE, "[url_redacted]");
+    }
+    if (
+      /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i.test(
+        out,
+      )
+    ) {
+      UUID_RE.lastIndex = 0;
+      out = out.replace(UUID_RE, "[id_redacted]");
+    }
+    if (/\d{10}/.test(out)) {
+      PHONE_RE.lastIndex = 0;
+      out = out.replace(PHONE_RE, "[phone_redacted]");
+    }
+    if (out.indexOf(".") !== -1) {
+      DOTTED_SIGNED_TOKEN_RE.lastIndex = 0;
+      out = out.replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]");
+      DOTTED_TWO_PART_TOKEN_INLINE_RE.lastIndex = 0;
+      out = out.replace(DOTTED_TWO_PART_TOKEN_INLINE_RE, inlineTwoPartTokenReplacer);
+    }
+    TOKENISH_RE.lastIndex = 0;
+    out = out.replace(TOKENISH_RE, "[token_redacted]");
+    SHORT_URLSAFE_SECRET_RE.lastIndex = 0;
+    out = out.replace(SHORT_URLSAFE_SECRET_RE, function (m) {
+      if (/[A-Za-z]/.test(m) && /\d/.test(m)) {
+        return "[token_redacted]";
+      }
+      return m;
+    });
+    return out;
+  }
+
   function redactTokenish(text) {
     if (!text || typeof text !== "string") {
       return text;
     }
-    return redactBoundedEncodedEmails(text)
-      .replace(EMAIL_RE, "[email_redacted]")
-      .replace(URL_INLINE_RE, "[url_redacted]")
-      .replace(UUID_RE, "[id_redacted]")
-      .replace(PHONE_RE, "[phone_redacted]")
-      .replace(DOTTED_SIGNED_TOKEN_RE, "[token_redacted]")
-      .replace(DOTTED_TWO_PART_TOKEN_INLINE_RE, inlineTwoPartTokenReplacer)
-      .replace(TOKENISH_RE, "[token_redacted]")
-      .replace(SHORT_URLSAFE_SECRET_RE, function (m) {
-        if (/[A-Za-z]/.test(m) && /\d/.test(m)) {
-          return "[token_redacted]";
-        }
-        return m;
-      });
+    return redactTokenishAfterBounded(tokenishBoundedEmailPass(text));
   }
 
   function segmentLooksSensitive(seg) {
