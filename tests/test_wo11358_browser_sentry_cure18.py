@@ -63,7 +63,9 @@ CURE19_EXACT_OUTPUT_SPECIMENS: list[tuple[str, str]] = [
 ]
 
 CURE19_MIXED_SEGMENT_MUTATION_SPECIMENS = [
-    s for s, _ in CURE19_EXACT_OUTPUT_SPECIMENS if "0825551234 083" in s or s.startswith("0825551234 2026")
+    "0825551234 083 555 1234",
+    "0825551234 2026-12-13 0835551234",
+    "082 555 1234 0835551234",
 ]
 CURE19_MIXED_SEGMENT_MUTATION_COUNT = len(CURE19_MIXED_SEGMENT_MUTATION_SPECIMENS)
 
@@ -134,55 +136,60 @@ process.exit(0);
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def _cure19_shortest_match_mutant_source(src: str) -> str:
-    loop_old = "          bestEnd = end;\n        }"
-    loop_new = "          bestEnd = end;\n          break;\n        }"
-    span_fast_old = """    if (
-      trimmed.core &&
-      span.length <= MAX_PHONE_WIRE_SPAN &&
-      phoneWireCoreIsRedactable(trimmed.core)
-    ) {"""
-    span_fast_new = """    if (
-      false &&
-      trimmed.core &&
-      span.length <= MAX_PHONE_WIRE_SPAN &&
-      phoneWireCoreIsRedactable(trimmed.core)
-    ) {"""
-    fast_old = """    var compactTokens = redactSpaceSeparatedCompactPhoneTokens(span);
-    if (compactTokens) {
-      return compactTokens;
+def _cure19_digit_run_tail_mutant_source(src: str) -> str:
+    needle = """    if (core.charAt(0) === "+" || compact.charAt(0) === "+") {
+      return /^\\+27\\d{9}$/.test(compact);
     }
-    var plus27Tokens = redactSpaceSeparatedPlus27Phones(span);
-    if (plus27Tokens) {
-      return plus27Tokens;
-    }"""
-    fast_new = """    var compactTokens = null;
-    if (compactTokens) {
-      return compactTokens;
+    if (/^[0-9]+$/.test(core)) {"""
+    insert = """    if (core.charAt(0) === "+" || compact.charAt(0) === "+") {
+      return /^\\+27\\d{9}$/.test(compact);
     }
-    var plus27Tokens = null;
-    if (plus27Tokens) {
-      return plus27Tokens;
-    }"""
-    if (
-        loop_old not in src
-        or span_fast_old not in src
-        or fast_old not in src
-    ):
-        pytest.fail("cure-19 shortest-match mutant anchors not found in shipped JS")
-    return (
-        src.replace(loop_old, loop_new, 1)
-        .replace(span_fast_old, span_fast_new, 1)
-        .replace(fast_old, fast_new, 1)
-    )
+    if (/^[1-9]\\d{9,11}$/.test(compact)) {
+      return false;
+    }
+    if (/^[0-9]+$/.test(core)) {"""
+    if needle not in src:
+        pytest.fail("cure-19 digit-run mutant anchor not found in shipped JS")
+    mutant = src.replace(needle, insert, 1)
+    block_old = """        if (digitRunEnd > bestEnd) {
+          var digitOnlyCore = span.substring(pos, digitRunEnd);
+          if (
+            /^[0-9]+$/.test(digitOnlyCore) &&
+            phoneWireCoreIsRedactable(digitOnlyCore)
+          ) {
+            bestEnd = digitRunEnd;
+          }
+        }
+"""
+    if block_old not in mutant:
+        pytest.fail("cure-19 digit-run extension anchor not found in shipped JS")
+    return mutant.replace(block_old, "", 1)
+
+
+def _cure19_mixed_cluster_mutant_source(src: str) -> str:
+    old = """        pos = bestEnd;
+        while (pos < slen && isPhoneWireWhitespace(span.charCodeAt(pos))) {"""
+    new = """        pos = bestEnd;
+        pos = slen;
+        while (false && pos < slen && isPhoneWireWhitespace(span.charCodeAt(pos))) {"""
+    if old not in src:
+        pytest.fail("cure-19 mixed-cluster mutant anchor not found in shipped JS")
+    return src.replace(old, new, 1)
+
+
+CURE19_DIGIT_TAIL_MUTATION_SPECIMENS = [
+    "1234567890",
+    "12345678901",
+    "123456789012",
+]
 
 
 def test_mutation_cure19_shortest_inline_phone_match_leaks_digit_tails():
     src = SENTRY_JS.read_text(encoding="utf-8")
-    mutant = _cure19_shortest_match_mutant_source(src)
+    mutant = _cure19_digit_run_tail_mutant_source(src)
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure19_shortest_phone.js"
     tmp.write_text(mutant, encoding="utf-8")
-    specimens_js = json.dumps(CURE19_SHORTEST_MATCH_MUTATION_SPECIMENS)
+    specimens_js = json.dumps(CURE19_DIGIT_TAIL_MUTATION_SPECIMENS)
     try:
         proc = _run_node_snippet(
             f"""
@@ -209,7 +216,7 @@ process.exit(57);
 
 def test_mutation_cure19_mixed_segmentation_leaves_digit_tails():
     src = SENTRY_JS.read_text(encoding="utf-8")
-    mutant = _cure19_shortest_match_mutant_source(src)
+    mutant = _cure19_mixed_cluster_mutant_source(src)
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure19_mixed_segment.js"
     tmp.write_text(mutant, encoding="utf-8")
     specimens_js = json.dumps(CURE19_MIXED_SEGMENT_MUTATION_SPECIMENS)
