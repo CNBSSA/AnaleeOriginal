@@ -51,14 +51,6 @@
   /** Unix seconds through 2100-01-01 00:00:00 UTC — plausible browser error timestamps only. */
   var MAX_EVENT_TIMESTAMP = 4102444800;
 
-  /**
-   * One candidate span: percent sequences allowed on both sides of a literal or encoded @.
-   * No literal dot required on the wire. Whole match redacted when bounded decode
-   * (MAX_PERCENT_DECODE_ROUNDS) yields an email.
-   */
-  var BOUNDED_ENCODED_EMAIL_CANDIDATE_RE =
-    /[A-Za-z0-9._%+\-\u00C0-\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\-\u00C0-\uFFFF]*)*(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+\-\u00C0-\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\-\u00C0-\uFFFF]*)*)+/gi;
-
   var SA_ID_DIGIT_COUNT = 13;
   var PHONE_DIGIT_MIN = 10;
   var PHONE_DIGIT_MAX = 15;
@@ -355,9 +347,26 @@
   var MAX_PERCENT_DECODE_ROUNDS = 5;
   var HEX_PAIR_RE = /^[0-9A-Fa-f]{2}$/;
 
-  /** Email classification only — ASCII + decoded/plain non-ASCII local, domain and TLD. */
-  var EMAIL_CLASSIFICATION_RE =
-    /[A-Za-z0-9._+\-\u00C0-\uFFFF]+@[A-Za-z0-9.\-\u00C0-\uFFFF]+\.[A-Za-z\u00C0-\uFFFF]{2,}/;
+  /**
+   * Email classification only — ASCII + decoded/plain non-ASCII local, domain and TLD.
+   * Latin-1 letters below U+00C0 used in obfuscation: ª (U+00AA), º (U+00BA), µ (U+00B5).
+   * (ES5 Unicode regex; supported in all browsers Analee targets.)
+   */
+  var EMAIL_CLASSIFICATION_LETTER =
+    "A-Za-z\\u00AA\\u00BA\\u00B5\\u00C0-\\uFFFF";
+  var EMAIL_CLASSIFICATION_RE = new RegExp(
+    "[" +
+      "A-Za-z0-9._+\\-" +
+      "\\u00AA\\u00BA\\u00B5\\u00C0-\\uFFFF" +
+      "]+@" +
+      "[" +
+      "A-Za-z0-9.\\-" +
+      "\\u00AA\\u00BA\\u00B5\\u00C0-\\uFFFF" +
+      "]+\\." +
+      "[" +
+      EMAIL_CLASSIFICATION_LETTER +
+      "]{2,}",
+  );
 
   function utf8LeadByteLength(b0) {
     if (b0 < 0x80) {
@@ -418,6 +427,15 @@
       );
     }
     return false;
+  }
+
+  function isHexDigitChar(ch) {
+    var c = ch.charCodeAt(0);
+    return (
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 70) ||
+      (c >= 97 && c <= 102)
+    );
   }
 
   function tryReadPercentByte(str, pos) {
@@ -508,14 +526,26 @@
         i += 1;
         continue;
       }
-      if (i + 2 >= str.length) {
+      if (i + 1 >= str.length) {
         i += 1;
         continue;
       }
       var h1 = str.charAt(i + 1);
+      if (i + 2 >= str.length) {
+        if (isHexDigitChar(h1)) {
+          i += 2;
+        } else {
+          i += 1;
+        }
+        continue;
+      }
       var h2 = str.charAt(i + 2);
       if (!HEX_PAIR_RE.test(h1 + h2)) {
-        i += 1;
+        if (isHexDigitChar(h1)) {
+          i += 2;
+        } else {
+          i += 1;
+        }
         continue;
       }
       var b0 = parseInt(h1 + h2, 16);
@@ -600,6 +630,40 @@
     return "[token_redacted]";
   }
 
+  function isEmailCandidateCodeUnit(code) {
+    if (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122)
+    ) {
+      return true;
+    }
+    if (
+      code === 46 ||
+      code === 64 ||
+      code === 95 ||
+      code === 37 ||
+      code === 43 ||
+      code === 45
+    ) {
+      return true;
+    }
+    if (code === 0xaa || code === 0xba || code === 0xb5) {
+      return true;
+    }
+    if (code >= 0xc0 && code <= 0xffff) {
+      return true;
+    }
+    return false;
+  }
+
+  function emailCandidateSpanMightEncodeAt(span) {
+    if (span.indexOf("@") !== -1) {
+      return true;
+    }
+    return /%(?:[0-9A-Fa-f]{2})+/.test(span);
+  }
+
   function decodedSpanLooksLikeEmail(candidate) {
     if (!candidate) {
       return false;
@@ -616,16 +680,36 @@
     return EMAIL_CLASSIFICATION_RE.test(normalized);
   }
 
+  /** O(n) connected-span scan — same redaction contract as the former candidate regex. */
   function redactBoundedEncodedEmails(text) {
     if (!text || typeof text !== "string") {
       return text;
     }
-    return text.replace(BOUNDED_ENCODED_EMAIL_CANDIDATE_RE, function (m) {
-      if (decodedSpanLooksLikeEmail(m)) {
-        return "[email_redacted]";
+    var out = "";
+    var i = 0;
+    var len = text.length;
+    while (i < len) {
+      if (!isEmailCandidateCodeUnit(text.charCodeAt(i))) {
+        out += text.charAt(i);
+        i += 1;
+        continue;
       }
-      return m;
-    });
+      var j = i + 1;
+      while (j < len && isEmailCandidateCodeUnit(text.charCodeAt(j))) {
+        j += 1;
+      }
+      var span = text.substring(i, j);
+      if (
+        emailCandidateSpanMightEncodeAt(span) &&
+        decodedSpanLooksLikeEmail(span)
+      ) {
+        out += "[email_redacted]";
+      } else {
+        out += span;
+      }
+      i = j;
+    }
+    return out;
   }
 
   function redactTokenish(text) {

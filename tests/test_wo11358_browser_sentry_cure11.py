@@ -173,17 +173,29 @@ process.exit(0);
 def test_mutation_cure11_two_arm_regex_restored_leaks_mixed_local_literal_at():
     """Restoring cure-10 split candidate arms must leak percent-local + literal @ specimens."""
     src = SENTRY_JS.read_text(encoding="utf-8")
-    unified = (
-        "/[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*)*"
-        "(?:@|(?:%[0-9A-Fa-f]{2})+)(?:[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9._%+\\-\\u00C0-\\uFFFF]*)*)+/gi"
+    linear_block = re.search(
+        r"  /\*\* O\(n\) connected-span scan[\s\S]*?return out;\n  \}",
+        src,
     )
+    if not linear_block:
+        pytest.fail("expected cure-14 linear redactBoundedEncodedEmails in shipped JS")
     split_arms = (
         "/(?:[A-Za-z0-9._+-]*@[A-Za-z0-9._%+-]*(?:%[0-9A-Fa-f]{2})+[A-Za-z0-9._%-]*)"
         "|(?:(?:[A-Za-z0-9._%+-]*%[0-9A-Fa-f]{2})+[A-Za-z0-9._%+-]*)/gi"
     )
-    if unified not in src:
-        pytest.fail("expected unified cure-11 regex in shipped JS")
-    mutant = src.replace(unified, split_arms, 1)
+    regex_redact = f"""  function redactBoundedEncodedEmails(text) {{
+    if (!text || typeof text !== "string") {{
+      return text;
+    }}
+  var SPLIT_ARM_ENCODED_EMAIL_RE = {split_arms};
+    return text.replace(SPLIT_ARM_ENCODED_EMAIL_RE, function (m) {{
+      if (decodedSpanLooksLikeEmail(m)) {{
+        return "[email_redacted]";
+      }}
+      return m;
+    }});
+  }}"""
+    mutant = src.replace(linear_block.group(0), regex_redact, 1)
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure11_m_two_arm.js"
     tmp.write_text(mutant, encoding="utf-8")
     specimens_js = json.dumps(MIXED_LITERAL_AT_ENC_DOMAIN)

@@ -183,11 +183,18 @@ process.exit(0);
 
 
 def test_mutation_cure10_literal_dot_required_in_candidate_regex_leaks_no_dot_encoded():
-    """Encoded-@ separator in unified candidate must leak alice%40firm%2Ecom when removed."""
+    """Encoded-@ separator in linear span gate must leak alice%40firm%2Ecom when removed."""
     src = SENTRY_JS.read_text(encoding="utf-8")
     mutant = src.replace(
-        "(?:@|(?:%[0-9A-Fa-f]{2})+)",
-        "@",
+        """  function emailCandidateSpanMightEncodeAt(span) {
+    if (span.indexOf("@") !== -1) {
+      return true;
+    }
+    return /%(?:[0-9A-Fa-f]{2})+/.test(span);
+  }""",
+        """  function emailCandidateSpanMightEncodeAt(span) {
+    return span.indexOf("@") !== -1;
+  }""",
         1,
     )
     tmp = REPO_ROOT / "tests/fixtures/_wo11358_cure10_m_no_dot_candidate.js"
