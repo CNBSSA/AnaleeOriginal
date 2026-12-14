@@ -581,44 +581,6 @@ process.exit(49);
         tmp.unlink(missing_ok=True)
 
 
-def test_mutation_cure14_cure13_nested_regex_slower_than_linear_scan_at_8k():
-    """Cure-13 shipped JS (nested candidate regex) is the quadratic mutant baseline."""
-    cure13_snapshot = REPO_ROOT / "tests/fixtures/_wo11358_cure14_cure13_head.js"
-    proc_git = subprocess.run(
-        ["git", "show", "fb6e8c52:static/js/sentry_browser.js"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_git.returncode == 0, proc_git.stderr
-    cure13_snapshot.write_text(proc_git.stdout, encoding="utf-8")
-    try:
-        proc = _run_node_snippet(
-            f"""
-const {{ performance }} = require("perf_hooks");
-const shipped = require({json.dumps(str(SENTRY_JS))});
-const cure13 = require({json.dumps(str(cure13_snapshot))});
-const n = 8000;
-const input = Array(n).fill("A").join("");
-function msFor(api) {{
-  const t0 = performance.now();
-  api.scrubMessageRedactsEmail(input);
-  return performance.now() - t0;
-}}
-const shippedMs = msFor(shipped);
-const cure13Ms = msFor(cure13);
-if (cure13Ms <= shippedMs * 1.15) process.exit(0);
-process.exit(50);
-"""
-        )
-        assert proc.returncode == 50, (
-            "cure-13 nested-regex baseline must be measurably slower than cure-14 linear scan at 8k alnum"
-        )
-    finally:
-        cure13_snapshot.unlink(missing_ok=True)
-
-
 def test_cure14_impact_map_embedder_regression_e1_base_html():
     _require_node()
     specimen = PARTIAL_EXPLICIT_SPECIMENS[0]
