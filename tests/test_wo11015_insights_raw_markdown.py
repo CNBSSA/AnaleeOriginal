@@ -290,6 +290,45 @@ def test_generate_insights_stores_display_safe_session(canary_app):
             assert '**' not in line
 
 
+def test_sanitize_generate_insights_api_payload_statement_contract():
+    """Cure 3: API payload must match session statement_analysis sanitisation."""
+    from utils.insights_display import sanitize_generate_insights_api_payload
+
+    label = 'ENGEN SANDTON **not markdown**'
+    payee = 'MEDIHELP__DEBIT'
+    payload = sanitize_generate_insights_api_payload({
+        'transactions': [],
+        'insights': {
+            'success': True,
+            'insights': 'Summary **R5,321.10**',
+            'statement_analysis': {
+                'empty': False,
+                'message': '**OK**',
+                'totals': {'inflow': 5321.10, 'outflow': 1533.33, 'net': 3787.77, 'count': 2},
+                'top_spending': [{'label': label, 'total': 10.0, 'count': 1}],
+                'recurring_payments': [{'payee': payee, 'typical_amount': 5.0, 'count': 2}],
+                'unusual_amounts': [{
+                    'description': '**Payment**',
+                    'amount': 99.0,
+                    'reason': '**Spike** vs **R1,533.33**',
+                }],
+            },
+        },
+    })
+    top = payload['insights']['insights']
+    assert 'R5,321.10' in top and '**' not in top
+    stmt = payload['insights']['statement_analysis']
+    assert stmt['message'] == 'OK'
+    assert stmt['top_spending'][0]['label'] == label
+    assert stmt['recurring_payments'][0]['payee'] == payee
+    unusual = stmt['unusual_amounts'][0]
+    assert unusual['description'] == 'Payment'
+    assert unusual['reason'] == 'Spike vs R1,533.33'
+    assert '**' not in stmt['message']
+    assert '**' not in unusual['description']
+    assert '**' not in unusual['reason']
+
+
 def test_api_generate_insights_json_sanitized_no_ui_caller(canary_app):
     """POST /api/generate-insights — raw insights JSON doorway (no template caller)."""
     from datetime import datetime
@@ -321,6 +360,67 @@ def test_api_generate_insights_json_sanitized_no_ui_caller(canary_app):
     body = resp.get_json()
     assert '**' not in body['insights']['insights']
     assert 'R5,321.10' in body['insights']['insights']
+
+
+def test_api_generate_insights_statement_analysis_shipped(canary_app):
+    """POST /api/generate-insights returns sanitised statement_analysis (cure 3)."""
+    from datetime import datetime
+
+    from models import CompanySettings, Transaction, User, db
+
+    with canary_app.app_context():
+        user = User(username='apistmt11015', email='apistmt11015@test.com', subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(user_id=user.id, company_name='Co', financial_year_end=2))
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=100.0, user_id=user.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'apistmt11015@test.com', 'password': PASSWORD})
+
+    bank_label = 'RETAILER **literal**'
+    payee = 'file__name__debit'
+
+    def fake_generate(self, transactions):
+        return {
+            'success': True,
+            'insights': 'Net **R3,787.77**.',
+            'statement_analysis': {
+                'empty': False,
+                'message': '**OK**',
+                'totals': {'inflow': 1, 'outflow': 0, 'net': 1, 'count': 1},
+                'top_spending': [{'label': bank_label, 'total': 1.0, 'count': 1}],
+                'recurring_payments': [{'payee': payee, 'typical_amount': 1.0, 'count': 1}],
+                'unusual_amounts': [{'description': '**D**', 'amount': 1.0, 'reason': '**R**'}],
+            },
+        }
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    assert resp.status_code == 200
+    body = resp.get_json()
+    ins = body['insights']
+    assert '**' not in ins['insights']
+    assert 'R3,787.77' in ins['insights']
+    stmt = ins['statement_analysis']
+    assert stmt['message'] == 'OK'
+    assert stmt['top_spending'][0]['label'] == bank_label
+    assert stmt['recurring_payments'][0]['payee'] == payee
+    assert stmt['unusual_amounts'][0]['description'] == 'D'
+    assert stmt['unusual_amounts'][0]['reason'] == 'R'
+    api_leg_sanitised_narrative_field_count = 4
+    sanitised_strings = (
+        ins['insights'],
+        stmt['message'],
+        stmt['unusual_amounts'][0]['description'],
+        stmt['unusual_amounts'][0]['reason'],
+    )
+    assert len(sanitised_strings) == api_leg_sanitised_narrative_field_count
+    assert all('**' not in s for s in sanitised_strings)
 
 
 def test_parse_insights_empty_none_and_genuine_unavailable(monkeypatch):
@@ -404,6 +504,53 @@ def test_mutation_figures_stripped_red():
     out = plain_insights_text('Total **R5,321.10**')
     with pytest.raises(AssertionError):
         assert 'R5,321.10' not in out
+
+
+def test_mutation_api_payload_sanitizer_red(canary_app, monkeypatch):
+    """Bypassing sanitize_generate_insights_api_payload must leave raw ** on API JSON."""
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(
+        display_mod, 'sanitize_generate_insights_api_payload', lambda payload: payload)
+    client, _uid, _bank = _login_client(
+        canary_app, email='mutapi11015@test.com', username='mutapi11015')
+    from datetime import datetime
+    from models import Transaction, db
+
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=_uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {
+            'success': True,
+            'insights': '**X**',
+            'statement_analysis': {
+                'empty': False,
+                'message': '**OK**',
+                'totals': {'inflow': 0, 'outflow': 0, 'net': 0, 'count': 0},
+                'top_spending': [],
+                'recurring_payments': [],
+                'unusual_amounts': [{'description': '**D**', 'amount': 1.0, 'reason': '**R**'}],
+            },
+        }
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    body = resp.get_json()
+    api_leg_sanitised_narrative_field_count = 4
+    fields_with_raw = [
+        body['insights']['insights'],
+        body['insights']['statement_analysis']['message'],
+        body['insights']['statement_analysis']['unusual_amounts'][0]['description'],
+        body['insights']['statement_analysis']['unusual_amounts'][0]['reason'],
+    ]
+    assert len(fields_with_raw) == api_leg_sanitised_narrative_field_count
+    assert sum('**' in f for f in fields_with_raw) == api_leg_sanitised_narrative_field_count
+    with pytest.raises(AssertionError):
+        assert '**' not in body['insights']['statement_analysis']['message']
 
 
 def test_financial_insights_template_key_insights_not_safe():
