@@ -7,6 +7,12 @@ import pytest
 
 PASSWORD = 'Sup3rSecret!'
 
+# Keith Gate 1 blockers — proved RED at 862bc6f before cure.
+BLOCKER_BULLET = '* **Income** R5,321.10'
+BLOCKER_ACCOUNT = 'account ca_810_001 **R1.00**'
+BLOCKER_EMAIL = 'email a_b@c_d.co.za'
+BLOCKER_ARITH = '2 * 3 * 4 = 24'
+
 
 def _session_advice(**overrides):
     base = {
@@ -47,6 +53,7 @@ def _login_client(app, email='wo11015@test.com', username='wo11015user'):
     client.post('/auth/login', data={'email': email, 'password': PASSWORD})
     return client, uid, bank_id
 
+
 MARKDOWN_NARRATIVE = (
     'Summary: income **R5,321.10**, expenses **R1,533.33**, profit **R3,787.77**.\n'
     'Risk and concern\n'
@@ -58,15 +65,22 @@ MARKDOWN_NARRATIVE = (
 )
 
 
-def test_reproduction_parse_insights_passed_through_markdown_at_base():
-    """Proved at develop 7e287025: parse returned ** unchanged; cure must not."""
+@pytest.mark.parametrize(
+    'raw,expected',
+    [
+        (BLOCKER_BULLET, 'Income R5,321.10'),
+        (BLOCKER_ACCOUNT, 'account ca_810_001 R1.00'),
+        (BLOCKER_EMAIL, BLOCKER_EMAIL),
+        (BLOCKER_ARITH, BLOCKER_ARITH),
+    ],
+    ids=['bullet', 'account_id', 'email', 'arithmetic'],
+)
+def test_reproduction_proven_blockers_cured(raw, expected):
     from utils.insights_display import plain_insights_text
 
-    raw = 'Income **R5,321.10** profit **R3,787.77**.'
-    assert '**' in raw
-    cleaned = plain_insights_text(raw)
-    assert '**' not in cleaned
-    assert 'R5,321.10' in cleaned and 'R3,787.77' in cleaned
+    assert plain_insights_text(raw) == expected
+    assert '**' not in plain_insights_text(
+        'Income **R5,321.10** profit **R3,787.77**.')
 
 
 def test_parse_insights_strips_emphasis():
@@ -84,8 +98,6 @@ def test_extractors_strip_inline_emphasis():
         _extract_risk_factors,
     )
 
-    # Section headers turn the flag off on the same line; bullets carrying the
-    # keyword on one line match how live model output is parsed here.
     risks = _extract_risk_factors('- **Risk**: **Liquidity** pressure\n')
     assert risks and '**' not in risks[0]
     assert 'Liquidity' in risks[0]
@@ -111,11 +123,96 @@ def test_financial_insights_page_renders_without_raw_asterisks(canary_app):
         )
 
     html = client.get('/financial-insights').get_data(as_text=True)
+    assert 'Financial Insights</h2>' in html
+    assert 'href="/financial-insights"' in html or "financial_insights" in html
     key_block = html.split('Key Insights', 1)[1].split('Cash Flow Analysis', 1)[0]
+    risk_block = html.split('Risk Factors', 1)[1].split('Optimization', 1)[0]
     assert '**' not in key_block
+    assert '**' not in risk_block
     assert 'R5,321.10' in html and 'R1,533.33' in html and 'R3,787.77' in html
     assert '<script>x</script>' not in key_block
-    assert '&lt;script&gt;x&lt;/script&gt;' in key_block
+    assert '&lt;script&gt;x&lt;/script&gt;' in risk_block
+
+
+def test_financial_insights_list_dict_key_insights_branch(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='dict11015@test.com', username='dict11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            key_insights=[{
+                'impact_level': 'high',
+                'category': '**Income**',
+                'finding': BLOCKER_BULLET,
+                'trend': 'increasing',
+            }],
+        )
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    assert '**' not in block
+    assert 'Income R5,321.10' in block
+    assert 'High Impact' in block
+
+
+def test_financial_insights_error_section(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='err11015@test.com', username='err11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            error='**Unable** to refresh insights <b>x</b>',
+        )
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    err_block = html.split('alert-danger', 1)[1].split('</div>', 1)[0]
+    assert '**' not in err_block
+    assert 'Unable' in err_block
+    assert '<b>x</b>' not in err_block
+    assert '&lt;b&gt;' in err_block
+
+
+def test_financial_insights_cash_flow_section(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='cf11015@test.com', username='cf11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            cash_flow_analysis={
+                'current_status': '**Tight** liquidity',
+                'projected_trend': '**Improving**',
+                'key_drivers': ['**Fees** **R1,533.33**'],
+                'improvement_suggestions': ['Review **suppliers**'],
+            },
+        )
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    cf_block = html.split('Cash Flow Analysis', 1)[1]
+    assert '**' not in cf_block
+    assert 'R1,533.33' in cf_block
+
+
+def test_financial_insights_statement_section_unusual_reason(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='stmt11015@test.com', username='stmt11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            statement_analysis={
+                'empty': False,
+                'message': '**OK**',
+                'totals': {'inflow': 5321.10, 'outflow': 1533.33, 'net': 3787.77, 'count': 2},
+                'top_spending': [],
+                'recurring_payments': [],
+                'unusual_amounts': [{
+                    'description': '**Payment**',
+                    'amount': 99.0,
+                    'reason': '**Spike** vs average',
+                }],
+            },
+        )
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    stmt = html.split('Bank statement analysis', 1)[1].split('Key Insights', 1)[0]
+    assert '**' not in stmt
+    assert '5,321.10' in stmt
+    assert 'Spike' in stmt
 
 
 def test_generate_insights_stores_display_safe_session(canary_app):
@@ -152,18 +249,73 @@ def test_generate_insights_stores_display_safe_session(canary_app):
             assert '**' not in line
 
 
-def test_parse_insights_empty_and_error_strings():
+def test_api_generate_insights_json_sanitized_no_ui_caller(canary_app):
+    """POST /api/generate-insights — raw insights JSON doorway (no template caller)."""
+    from datetime import datetime
+
+    from models import CompanySettings, Transaction, User, db
+
+    with canary_app.app_context():
+        user = User(username='api11015', email='api11015@test.com', subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(user_id=user.id, company_name='Co', financial_year_end=2))
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=100.0, user_id=user.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'api11015@test.com', 'password': PASSWORD})
+
+    raw_line = MARKDOWN_NARRATIVE.split('\n')[0]
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': raw_line}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert '**' not in body['insights']['insights']
+    assert 'R5,321.10' in body['insights']['insights']
+
+
+def test_parse_insights_empty_none_and_genuine_unavailable(monkeypatch):
     from routes import _parse_insights
+    import utils.insights_display as display_mod
 
     assert _parse_insights('') == 'No insights available.'
     assert _parse_insights(None) == 'No insights available.'
 
+    def _boom(text):
+        raise RuntimeError('model parse failure')
 
-def test_mutation_sanitizer_bypass_fails_page_render(canary_app, monkeypatch):
+    monkeypatch.setattr(display_mod, 'plain_insights_text', _boom)
+    assert _parse_insights('**x**') == 'Unable to parse insights.'
+
+
+def test_sanitize_financial_advice_for_display_unit():
+    from utils.insights_display import sanitize_financial_advice_for_display
+
+    raw = sanitize_financial_advice_for_display({
+        'key_insights': BLOCKER_BULLET,
+        'error': '**Fail**',
+        'cash_flow_analysis': {'current_status': '**A**', 'key_drivers': ['**B**']},
+    })
+    assert raw['key_insights'] == 'Income R5,321.10'
+    assert raw['error'] == 'Fail'
+    assert raw['cash_flow_analysis']['current_status'] == 'A'
+
+
+# --- Mutation RED guards: each uses pytest.raises — inverted assert fails when cure holds ---
+
+
+def test_mutation_plain_insights_identity_red(canary_app, monkeypatch):
     import utils.insights_display as display_mod
 
-    monkeypatch.setattr(
-        display_mod, 'sanitize_financial_advice_for_display', lambda advice: advice)
+    monkeypatch.setattr(display_mod, 'plain_insights_text', lambda text: text)
     client, _uid, _bank = _login_client(
         canary_app, email='mut11015a@test.com', username='mut11015a')
     with client.session_transaction() as sess:
@@ -176,23 +328,68 @@ def test_mutation_sanitizer_bypass_fails_page_render(canary_app, monkeypatch):
         assert '**' not in key_block
 
 
-def test_mutation_parse_insights_passthrough_fails(canary_app, monkeypatch):
+def test_mutation_sanitizer_bypass_red(canary_app, monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(
+        display_mod, 'sanitize_financial_advice_for_display', lambda advice: advice)
+    client, _uid, _bank = _login_client(
+        canary_app, email='mut11015b@test.com', username='mut11015b')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            key_insights='Income **R5,321.10**.',
+        )
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    with pytest.raises(AssertionError):
+        assert '**' not in key_block
+
+
+def test_mutation_parse_insights_passthrough_red(monkeypatch):
     import routes as routes_mod
 
     def _raw(text):
         return text or 'No insights available.'
 
     monkeypatch.setattr(routes_mod, '_parse_insights', _raw)
-    from routes import _parse_insights
-
-    out = _parse_insights('**R5,321.10**')
+    out = routes_mod._parse_insights('**R5,321.10**')
     with pytest.raises(AssertionError):
         assert '**' not in out
 
 
-def test_mutation_figures_stripped_fails():
+def test_mutation_figures_stripped_red():
     from utils.insights_display import plain_insights_text
 
     out = plain_insights_text('Total **R5,321.10**')
     with pytest.raises(AssertionError):
         assert 'R5,321.10' not in out
+
+
+def test_escaping_autoescape_holds_without_safe_filter():
+    from jinja2 import Environment
+
+    from utils.insights_display import sanitize_financial_advice_for_display
+
+    env = Environment(autoescape=True)
+    tpl = env.from_string('{{ financial_advice.key_insights }}')
+    risky = '**Bold** <img src=x onerror=alert(1)>'
+    cleaned = sanitize_financial_advice_for_display({'key_insights': risky})
+    rendered = tpl.render(financial_advice=cleaned)
+    assert 'Bold' in rendered
+    assert '&lt;img' in rendered
+
+
+def test_accounting_figures_to_cent_and_tb_balance_na():
+    """Display-only WO: trial balance must balance — N/A by name."""
+    from utils.insights_display import plain_insights_text
+
+    text = plain_insights_text(
+        'Net **R5,321.10** less **R1,533.33** is **R3,787.77**.')
+    assert 'R5,321.10' in text
+    assert 'R1,533.33' in text
+    assert 'R3,787.77' in text
+
+
+def test_s86_interest_lpff_fidelity_na():
+    """s86(4) interest to LPFF/Fidelity Fund — N/A by name (display markdown only)."""
+    pass

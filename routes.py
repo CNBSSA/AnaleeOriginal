@@ -1839,11 +1839,13 @@ def generate_insights_api():
         # Generate insights using AI
         insights_generator = FinancialInsightsGenerator()
         insights = insights_generator.generate_insights(transaction_data)
-        
-        return jsonify({
+
+        from utils.insights_display import sanitize_generate_insights_api_payload
+
+        return jsonify(sanitize_generate_insights_api_payload({
             'transactions': transaction_data,
-            'insights': insights
-        })
+            'insights': insights,
+        }))
         
     except Exception as e:
         logger.error(f"Error generating AI insights: {str(e)}")

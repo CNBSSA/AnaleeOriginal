@@ -3,21 +3,32 @@ from __future__ import annotations
 
 import re
 
-# Inline markdown emphasis only — narrative and currency figures are preserved.
+# Bold / strong — narrative and currency figures inside are preserved.
 _BOLD_STAR = re.compile(r'\*\*(.+?)\*\*', re.DOTALL)
 _BOLD_UNDER = re.compile(r'__(.+?)__', re.DOTALL)
-_ITALIC_STAR = re.compile(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)', re.DOTALL)
-_ITALIC_UNDER = re.compile(r'(?<!_)_(?!_)(.+?)(?<!_)_(?!_)', re.DOTALL)
+# Single-asterisk emphasis only (not list bullets or spaced arithmetic).
+_ITALIC_STAR = re.compile(r'(?<!\*)\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)', re.DOTALL)
+# Underscore emphasis only when not part of identifiers (emails, account links).
+_ITALIC_UNDER = re.compile(
+    r'(?<![a-zA-Z0-9])_([^_\n]+?)_(?![a-zA-Z0-9])', re.DOTALL)
+_LINE_BULLET = re.compile(r'^\s*[-*+]\s+')
 
 
 def plain_insights_text(text: str) -> str:
-    """Strip inline markdown emphasis markers; keep visible text unchanged."""
+    """Strip markdown list bullets and emphasis markers; keep visible text unchanged."""
     if not text:
         return text
     out = text
-    for pattern in (_BOLD_STAR, _BOLD_UNDER, _ITALIC_STAR, _ITALIC_UNDER):
+    for pattern in (_BOLD_STAR, _BOLD_UNDER):
         out = pattern.sub(r'\1', out)
-    # Drop orphaned emphasis markers the model sometimes leaves unpaired.
+    lines = []
+    for line in out.split('\n'):
+        line = _LINE_BULLET.sub('', line)
+        for pattern in (_ITALIC_STAR, _ITALIC_UNDER):
+            line = pattern.sub(r'\1', line)
+        lines.append(line)
+    out = '\n'.join(lines)
+    # Orphaned emphasis markers the model sometimes leaves unpaired.
     return out.replace('**', '').replace('__', '')
 
 
@@ -25,16 +36,82 @@ def plain_insights_list(items: list) -> list:
     return [plain_insights_text(item) if isinstance(item, str) else item for item in items]
 
 
+def _plain_insights_key_insights(value):
+    if isinstance(value, str):
+        return plain_insights_text(value)
+    if isinstance(value, list):
+        cleaned = []
+        for item in value:
+            if isinstance(item, dict):
+                row = dict(item)
+                for key in ('category', 'finding'):
+                    if isinstance(row.get(key), str):
+                        row[key] = plain_insights_text(row[key])
+                cleaned.append(row)
+            elif isinstance(item, str):
+                cleaned.append(plain_insights_text(item))
+            else:
+                cleaned.append(item)
+        return cleaned
+    return value
+
+
 def sanitize_financial_advice_for_display(advice: dict) -> dict:
     """Return a copy of session financial_advice safe for auto-escaped templates."""
     if not advice or not isinstance(advice, dict):
         return advice
     cleaned = dict(advice)
-    key = cleaned.get('key_insights')
-    if isinstance(key, str):
-        cleaned['key_insights'] = plain_insights_text(key)
+    if 'key_insights' in cleaned:
+        cleaned['key_insights'] = _plain_insights_key_insights(cleaned.get('key_insights'))
     for field in ('risk_factors', 'optimization_opportunities', 'strategic_recommendations'):
         value = cleaned.get(field)
         if isinstance(value, list):
             cleaned[field] = plain_insights_list(value)
+    if isinstance(cleaned.get('error'), str):
+        cleaned['error'] = plain_insights_text(cleaned['error'])
+    cash = cleaned.get('cash_flow_analysis')
+    if isinstance(cash, dict):
+        cash = dict(cash)
+        for field in ('current_status', 'projected_trend'):
+            if isinstance(cash.get(field), str):
+                cash[field] = plain_insights_text(cash[field])
+        for field in ('key_drivers', 'improvement_suggestions'):
+            if isinstance(cash.get(field), list):
+                cash[field] = plain_insights_list(cash[field])
+        cleaned['cash_flow_analysis'] = cash
+    statement = cleaned.get('statement_analysis')
+    if isinstance(statement, dict):
+        statement = dict(statement)
+        if isinstance(statement.get('message'), str):
+            statement['message'] = plain_insights_text(statement['message'])
+        for list_field in ('unusual_amounts',):
+            rows = statement.get(list_field)
+            if isinstance(rows, list):
+                new_rows = []
+                for row in rows:
+                    if isinstance(row, dict):
+                        r = dict(row)
+                        for key in ('description', 'reason'):
+                            if isinstance(r.get(key), str):
+                                r[key] = plain_insights_text(r[key])
+                        new_rows.append(r)
+                    else:
+                        new_rows.append(row)
+                statement[list_field] = new_rows
+        cleaned['statement_analysis'] = statement
+    return cleaned
+
+
+def sanitize_generate_insights_api_payload(payload: dict) -> dict:
+    """Strip markdown from AI narrative fields in /api/generate-insights JSON."""
+    if not payload or not isinstance(payload, dict):
+        return payload
+    cleaned = dict(payload)
+    insights = cleaned.get('insights')
+    if isinstance(insights, dict):
+        ins = dict(insights)
+        for key in ('insights', 'error', 'message'):
+            if isinstance(ins.get(key), str):
+                ins[key] = plain_insights_text(ins[key])
+        cleaned['insights'] = ins
     return cleaned
