@@ -12,6 +12,10 @@ BLOCKER_BULLET = '* **Income** R5,321.10'
 BLOCKER_ACCOUNT = 'account ca_810_001 **R1.00**'
 BLOCKER_EMAIL = 'email a_b@c_d.co.za'
 BLOCKER_ARITH = '2 * 3 * 4 = 24'
+# Keith Gate 1 narrow cure 2 — double-underscore identifiers (proved RED at 972c5af).
+CURE2_ACCOUNT = 'ca__810__001'
+CURE2_EMAIL = 'a__b@c__d.co.za'
+CURE2_TOKEN = 'file__name'
 
 
 def _session_advice(**overrides):
@@ -81,6 +85,43 @@ def test_reproduction_proven_blockers_cured(raw, expected):
     assert plain_insights_text(raw) == expected
     assert '**' not in plain_insights_text(
         'Income **R5,321.10** profit **R3,787.77**.')
+
+
+@pytest.mark.parametrize(
+    'raw',
+    [CURE2_ACCOUNT, CURE2_EMAIL, CURE2_TOKEN],
+    ids=['cure2_account', 'cure2_email', 'cure2_token'],
+)
+def test_reproduction_cure2_double_underscore_identifiers_preserved(raw):
+    """At 972c5af, plain_insights_text collapsed intra-word __ to nothing."""
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text(raw) == raw
+    assert '__' in plain_insights_text(raw)
+
+
+def test_statement_analysis_deterministic_fields_not_sanitized():
+    """Bank-derived labels/payees in statement_analysis are not passed through plain_insights_text."""
+    from utils.insights_display import sanitize_financial_advice_for_display
+
+    label = 'ENGEN SANDTON **not markdown**'
+    payee = 'MEDIHELP__DEBIT'
+    advice = sanitize_financial_advice_for_display({
+        'key_insights': '',
+        'statement_analysis': {
+            'empty': False,
+            'message': '**OK**',
+            'totals': {'inflow': 1, 'outflow': 0, 'net': 1, 'count': 1},
+            'top_spending': [{'label': label, 'total': 10.0, 'count': 1}],
+            'recurring_payments': [{'payee': payee, 'typical_amount': 5.0, 'count': 2}],
+            'unusual_amounts': [],
+        },
+    })
+    stmt = advice['statement_analysis']
+    assert stmt['top_spending'][0]['label'] == label
+    assert stmt['recurring_payments'][0]['payee'] == payee
+    assert stmt['message'] == 'OK'
+    assert '**' not in stmt['message']
 
 
 def test_parse_insights_strips_emphasis():
@@ -363,6 +404,29 @@ def test_mutation_figures_stripped_red():
     out = plain_insights_text('Total **R5,321.10**')
     with pytest.raises(AssertionError):
         assert 'R5,321.10' not in out
+
+
+def test_financial_insights_template_key_insights_not_safe():
+    """Shipped template must not bypass autoescape on AI narrative (mutation #2 bite)."""
+    from pathlib import Path
+
+    src = Path('templates/financial_insights.html').read_text()
+    assert 'key_insights |safe' not in src
+    assert 'key_insights|safe' not in src.replace(' ', '')
+
+
+def test_financial_insights_key_insights_html_escaped_in_browser(canary_app):
+    """XSS in key_insights must be escaped when rendered (needs sanitiser + no |safe)."""
+    client, _uid, _bank = _login_client(
+        canary_app, email='xss11015@test.com', username='xss11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            key_insights='Note <script>alert(1)</script>',
+        )
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    assert '<script>alert(1)</script>' not in key_block
+    assert '&lt;script&gt;' in key_block
 
 
 def test_escaping_autoescape_holds_without_safe_filter():

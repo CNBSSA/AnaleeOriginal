@@ -5,12 +5,13 @@ import re
 
 # Bold / strong — narrative and currency figures inside are preserved.
 _BOLD_STAR = re.compile(r'\*\*(.+?)\*\*', re.DOTALL)
-_BOLD_UNDER = re.compile(r'__(.+?)__', re.DOTALL)
+# Underscore-bold only when not part of identifiers (account links, emails).
+_BOLD_UNDER = re.compile(r'(?<![a-zA-Z0-9])__(.+?)__(?![a-zA-Z0-9])', re.DOTALL)
 # Single-asterisk emphasis only (not list bullets or spaced arithmetic).
 _ITALIC_STAR = re.compile(r'(?<!\*)\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)', re.DOTALL)
 # Underscore emphasis only when not part of identifiers (emails, account links).
 _ITALIC_UNDER = re.compile(
-    r'(?<![a-zA-Z0-9])_([^_\n]+?)_(?![a-zA-Z0-9])', re.DOTALL)
+    r'(?<![_a-zA-Z0-9])_(?!_)([^_\n]+?)(?<!_)_(?![_a-zA-Z0-9])', re.DOTALL)
 _LINE_BULLET = re.compile(r'^\s*[-*+]\s+')
 
 
@@ -29,7 +30,9 @@ def plain_insights_text(text: str) -> str:
         lines.append(line)
     out = '\n'.join(lines)
     # Orphaned emphasis markers the model sometimes leaves unpaired.
-    return out.replace('**', '').replace('__', '')
+    out = out.replace('**', '')
+    # Do not strip __ inside identifiers (ca__810__001, a__b@c__d.co.za).
+    return re.sub(r'(?<![a-zA-Z0-9])__|__(?![a-zA-Z0-9])', '', out)
 
 
 def plain_insights_list(items: list) -> list:
@@ -84,6 +87,8 @@ def sanitize_financial_advice_for_display(advice: dict) -> dict:
         statement = dict(statement)
         if isinstance(statement.get('message'), str):
             statement['message'] = plain_insights_text(statement['message'])
+        # Contract: top_spending[].label and recurring_payments[].payee are
+        # deterministic bank extractors — never run through plain_insights_text.
         for list_field in ('unusual_amounts',):
             rows = statement.get(list_field)
             if isinstance(rows, list):
