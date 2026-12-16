@@ -23,6 +23,13 @@ Impact-map embedders (regression coverage):
   ``tests/test_wo11025_report_agreement.py`` (metrics unchanged by this cure)
 - ``account_activity_rows_for_fy`` →
   ``test_wo11025_helper_rows_match_tb_amounts_and_gross_to_cent``
+- Prior-year P&L → Retained Earnings / current-FY-only P&L /
+  Debits−Credits=TB balance (M2) →
+  ``test_wo11025_prior_year_pl_rolls_to_retained_and_trial_balance_balances``
+- Exclusive upper bound ``Transaction.date < end_date`` (M6) →
+  ``test_wo11025_post_period_excluded_from_gross_and_balance``
+- Off-chart zero-net Suspense synthetic still shown (M5) →
+  ``test_wo11025_off_chart_zero_net_suspense_shows_both_sides``
 
 Stored-data impact: none (presentation only; no migration).
 """
@@ -46,6 +53,32 @@ BANK_CR = EXPENSES  # 1533.33
 BANK_BAL = BANK_DR - BANK_CR  # 3937.77
 NET = SALES - EXPENSES  # 3787.77
 TB_TOTAL = BANK_DR  # 5471.10
+
+# Multi-year specimen (Feb year-end). FY 2025 = 2025-03-01 .. < 2026-03-01.
+PRIOR_SALE = Decimal('1200.00')
+PRIOR_EXPENSE = Decimal('450.00')
+CUR_SALE = Decimal('800.50')
+CUR_EXPENSE = Decimal('220.25')
+RE_DR = PRIOR_EXPENSE  # 450.00
+RE_CR = PRIOR_SALE  # 1200.00
+RE_BAL = RE_DR - RE_CR  # -750.00
+MULTI_BANK_DR = PRIOR_SALE + CUR_SALE  # 2000.50
+MULTI_BANK_CR = PRIOR_EXPENSE + CUR_EXPENSE  # 670.25
+MULTI_BANK_BAL = MULTI_BANK_DR - MULTI_BANK_CR  # 1330.25
+MULTI_TB_TOTAL = MULTI_BANK_BAL + CUR_EXPENSE  # 1550.50
+
+# Period-boundary specimen: in-FY counted; on/after exclusive end_date excluded.
+# Service semantics (``_gross_postings_by_link`` / locked TB): ``date < end_date``.
+BOUND_IN_SALE = Decimal('111.11')
+BOUND_IN_EXPENSE = Decimal('44.44')  # last inclusive day 2026-02-28
+BOUND_POST_EXPENSE = Decimal('999.99')  # exactly end_date 2026-03-01
+BOUND_POST_SALE = Decimal('888.88')  # after end_date
+BOUND_BANK_DR = BOUND_IN_SALE  # 111.11
+BOUND_BANK_CR = BOUND_IN_EXPENSE  # 44.44
+BOUND_BANK_BAL = BOUND_BANK_DR - BOUND_BANK_CR  # 66.67
+
+# Off-chart Suspense synthetic (not an Account row): both sides, net 0.00.
+OFFCHART_SUSPENSE = Decimal('175.50')
 
 
 def _parse_activity(html: str) -> dict[str, dict[str, float]]:
@@ -232,6 +265,149 @@ def _seed_expense_refund(canary_app, *, email='refund11025@example.com'):
         db.session.add(Transaction(
             date=datetime(2025, 4, 2), description='refund', amount=100.0,
             user_id=user.id, account_id=expense.id, file_id=f.id))
+        db.session.commit()
+        uid = user.id
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': email, 'password': PASSWORD})
+    return client, uid
+
+
+def _seed_prior_and_current_year(canary_app, *, email='prior11025@example.com'):
+    """Prior-year sale+expense and current-year sale+expense (Feb year-end)."""
+    from models import Account, CompanySettings, Transaction, UploadedFile, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username=email.split('@')[0], email=email, subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        cs = CompanySettings(
+            user_id=user.id, company_name='TEST Prior+Current FY',
+            financial_year_end=2)
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque 1', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        sales = Account(
+            link='i.100.000', name='Sales', category='Income',
+            sub_category='Income', user_id=user.id, is_active=True)
+        expense = Account(
+            link='e.400.000', name='Office expenses', category='Expenses',
+            sub_category='Expenses', user_id=user.id, is_active=True)
+        retained = Account(
+            link='q.200.000', name='Retained Earnings', category='Equity',
+            sub_category='Equity', user_id=user.id, is_active=True)
+        db.session.add_all([cs, bank, sales, expense, retained])
+        db.session.flush()
+        f = UploadedFile(filename='stmt.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(f)
+        db.session.flush()
+        for when, desc, amt, acct in [
+            (datetime(2024, 6, 15), 'Prior-year sale', float(PRIOR_SALE), sales.id),
+            (datetime(2024, 8, 20), 'Prior-year expense', -float(PRIOR_EXPENSE),
+             expense.id),
+            (datetime(2025, 4, 10), 'Current-year sale', float(CUR_SALE), sales.id),
+            (datetime(2025, 5, 11), 'Current-year expense', -float(CUR_EXPENSE),
+             expense.id),
+        ]:
+            db.session.add(Transaction(
+                date=when, description=desc, amount=amt,
+                user_id=user.id, account_id=acct, file_id=f.id))
+        db.session.commit()
+        uid = user.id
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': email, 'password': PASSWORD})
+    return client, uid
+
+
+def _seed_period_boundary(canary_app, *, email='bound11025@example.com'):
+    """In-FY sale + last-inclusive expense; post-period on/after exclusive end_date.
+
+    Locked / helper scope: ``Transaction.date < end_date`` with
+    ``end_date == 2026-03-01`` for FY 2025 (Feb year-end). A line dated
+    2026-02-28 is counted; 2026-03-01 and later are excluded from gross and
+    balance. Unequal in/post amounts so leakage cannot hide.
+    """
+    from models import Account, CompanySettings, Transaction, UploadedFile, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username=email.split('@')[0], email=email, subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        cs = CompanySettings(
+            user_id=user.id, company_name='TEST Period Boundary',
+            financial_year_end=2)
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque 1', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        sales = Account(
+            link='i.100.000', name='Sales', category='Income',
+            sub_category='Income', user_id=user.id, is_active=True)
+        expense = Account(
+            link='e.400.000', name='Office expenses', category='Expenses',
+            sub_category='Expenses', user_id=user.id, is_active=True)
+        db.session.add_all([cs, bank, sales, expense])
+        db.session.flush()
+        f = UploadedFile(filename='stmt.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(f)
+        db.session.flush()
+        for when, desc, amt, acct in [
+            (datetime(2025, 6, 1), 'In-FY sale', float(BOUND_IN_SALE), sales.id),
+            (datetime(2026, 2, 28), 'In-FY expense last inclusive day',
+             -float(BOUND_IN_EXPENSE), expense.id),
+            (datetime(2026, 3, 1), 'Post-period expense on exclusive end_date',
+             -float(BOUND_POST_EXPENSE), expense.id),
+            (datetime(2026, 4, 1), 'Post-period sale after end_date',
+             float(BOUND_POST_SALE), sales.id),
+        ]:
+            db.session.add(Transaction(
+                date=when, description=desc, amount=amt,
+                user_id=user.id, account_id=acct, file_id=f.id))
+        db.session.commit()
+        uid = user.id
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': email, 'password': PASSWORD})
+    return client, uid
+
+
+def _seed_off_chart_zero_net_suspense(canary_app, *, email='offchart11025@example.com'):
+    """Genuine off-chart Suspense synthetic with both sides, net 0.00.
+
+    Unassigned bank-stamped lines post bank ±amount and Suspense ∓amount. No
+    ``ca.900.000`` Account is created — Suspense is the locked service's
+    ``_SyntheticAccount`` / ``_first_by_link`` holder only.
+    """
+    from models import Account, CompanySettings, Transaction, UploadedFile, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username=email.split('@')[0], email=email, subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        cs = CompanySettings(
+            user_id=user.id, company_name='TEST Off-chart Suspense',
+            financial_year_end=2)
+        bank = Account(
+            link='ca.810.001', name='Bank Cheque 1', category='Assets',
+            sub_category='Current Asset', user_id=user.id, is_active=True)
+        db.session.add_all([cs, bank])
+        db.session.flush()
+        assert Account.query.filter_by(
+            user_id=user.id, link='ca.900.000').first() is None
+        f = UploadedFile(filename='stmt.csv', user_id=user.id, bank_account_id=bank.id)
+        db.session.add(f)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 4, 1), description='Unassigned deposit',
+            amount=float(OFFCHART_SUSPENSE),
+            user_id=user.id, account_id=bank.id, file_id=f.id))
+        db.session.add(Transaction(
+            date=datetime(2025, 4, 2), description='Unassigned payment',
+            amount=-float(OFFCHART_SUSPENSE),
+            user_id=user.id, account_id=bank.id, file_id=f.id))
         db.session.commit()
         uid = user.id
     client = canary_app.test_client()
@@ -457,6 +633,180 @@ def test_wo11025_helper_rows_match_tb_amounts_and_gross_to_cent(canary_app):
     for link in ('i.100.000', 'e.400.000', 'ca.810.001', 'ca.900.000'):
         r = rows[link]
         assert abs(r['debits'] - r['credits'] - r['balance']) < 0.005
+
+
+def test_wo11025_prior_year_pl_rolls_to_retained_and_trial_balance_balances(canary_app):
+    """Rule: trial balance balances; prior P&L → RE; current P&L FY-only (M2).
+
+    Prior-year sale and expense roll into Retained Earnings; current-year Sales
+    and Expenses carry current FY movement only; bank is cumulative; every
+    Account Activity row keeps Debits − Credits = locked TB balance to the cent.
+    """
+    from models import CompanySettings
+    from reports.routes import _financial_year_bounds
+    from reports.trial_balance_service import load_trial_balance
+    from services.tb_workspace_metrics import (
+        account_activity_rows_for_fy,
+        trial_balance_metrics_for_fy,
+    )
+
+    client, uid = _seed_prior_and_current_year(canary_app)
+    with canary_app.app_context():
+        cs = CompanySettings.query.filter_by(user_id=uid).one()
+        bounds = _financial_year_bounds(cs, 2025)
+        ctx = load_trial_balance(uid, as_at=bounds['end_inclusive'])
+        # Named accounting rule: the trial balance must balance.
+        assert ctx.total_debits == ctx.total_credits
+        assert ctx.total_debits == MULTI_TB_TOTAL
+        tb_amounts = {row.link: float(row.amount) for row in ctx.rows}
+        metrics = trial_balance_metrics_for_fy(uid, cs, 2025)
+        helper = {
+            r['link']: r
+            for r in account_activity_rows_for_fy(uid, cs, 2025, metrics=metrics)
+        }
+
+    assert tb_amounts['q.200.000'] == float(RE_BAL)
+    assert tb_amounts['i.100.000'] == -float(CUR_SALE)
+    assert tb_amounts['e.400.000'] == float(CUR_EXPENSE)
+    assert tb_amounts['ca.810.001'] == float(MULTI_BANK_BAL)
+
+    re = helper['q.200.000']
+    assert re['debits'] == float(RE_DR)
+    assert re['credits'] == float(RE_CR)
+    assert re['balance'] == float(RE_BAL)
+    sales = helper['i.100.000']
+    assert sales['credits'] == float(CUR_SALE)
+    assert sales['debits'] == 0.0
+    assert sales['balance'] == -float(CUR_SALE)
+    expense = helper['e.400.000']
+    assert expense['debits'] == float(CUR_EXPENSE)
+    assert expense['credits'] == 0.0
+    assert expense['balance'] == float(CUR_EXPENSE)
+    bank = helper['ca.810.001']
+    assert bank['debits'] == float(MULTI_BANK_DR)
+    assert bank['credits'] == float(MULTI_BANK_CR)
+    assert bank['balance'] == float(MULTI_BANK_BAL)
+
+    for link, r in helper.items():
+        assert abs(r['debits'] - r['credits'] - r['balance']) < 0.005, link
+        if link in tb_amounts:
+            assert r['balance'] == tb_amounts[link]
+
+    screen = _parse_activity(
+        client.get('/general-ledger?financial_year=2025').get_data(as_text=True))
+    assert screen['q.200.000']['debits'] == float(RE_DR)
+    assert screen['q.200.000']['credits'] == float(RE_CR)
+    assert screen['q.200.000']['balance'] == float(RE_BAL)
+    assert screen['i.100.000']['credits'] == float(CUR_SALE)
+    assert screen['e.400.000']['debits'] == float(CUR_EXPENSE)
+    assert screen['ca.810.001']['balance'] == float(MULTI_BANK_BAL)
+
+
+def test_wo11025_post_period_excluded_from_gross_and_balance(canary_app):
+    """Exclusive upper bound: ``date < end_date``; post-period excluded (M6).
+
+    In-FY sale R111.11 and last-inclusive-day expense R44.44 are counted.
+    Post-period expense R999.99 dated exactly ``end_date`` (2026-03-01) and
+    sale R888.88 after it are excluded from gross Debits/Credits and balance.
+    Unequal amounts so leakage cannot hide inside a net.
+    """
+    from models import CompanySettings
+    from reports.routes import _financial_year_bounds
+    from reports.trial_balance_service import load_trial_balance
+    from services.tb_workspace_metrics import (
+        account_activity_rows_for_fy,
+        trial_balance_metrics_for_fy,
+    )
+
+    client, uid = _seed_period_boundary(canary_app)
+    with canary_app.app_context():
+        cs = CompanySettings.query.filter_by(user_id=uid).one()
+        bounds = _financial_year_bounds(cs, 2025)
+        assert bounds['end_exclusive'] == datetime(2026, 3, 1)
+        assert bounds['end_inclusive'] == datetime(2026, 2, 28)
+        ctx = load_trial_balance(uid, as_at=bounds['end_inclusive'])
+        assert ctx.end_date == datetime(2026, 3, 1)
+        assert ctx.total_debits == ctx.total_credits
+        metrics = trial_balance_metrics_for_fy(uid, cs, 2025)
+        helper = {
+            r['link']: r
+            for r in account_activity_rows_for_fy(uid, cs, 2025, metrics=metrics)
+        }
+
+    bank = helper['ca.810.001']
+    assert bank['debits'] == float(BOUND_BANK_DR)
+    assert bank['credits'] == float(BOUND_BANK_CR)
+    assert bank['balance'] == float(BOUND_BANK_BAL)
+    assert abs(bank['debits'] - bank['credits'] - bank['balance']) < 0.005
+    # Leakage of the unequal post-period legs would break these exact cents.
+    assert bank['debits'] != float(BOUND_IN_SALE + BOUND_POST_SALE)
+    assert bank['credits'] != float(BOUND_IN_EXPENSE + BOUND_POST_EXPENSE)
+
+    sales = helper['i.100.000']
+    assert sales['credits'] == float(BOUND_IN_SALE)
+    assert sales['debits'] == 0.0
+    assert sales['balance'] == -float(BOUND_IN_SALE)
+    expense = helper['e.400.000']
+    assert expense['debits'] == float(BOUND_IN_EXPENSE)
+    assert expense['credits'] == 0.0
+    assert expense['balance'] == float(BOUND_IN_EXPENSE)
+    # Post-period P&L must not land on current P&L or invent RE gross here.
+    assert 'q.200.000' not in helper or (
+        helper['q.200.000']['debits'] == 0.0
+        and helper['q.200.000']['credits'] == 0.0
+        and helper['q.200.000']['balance'] == 0.0)
+
+    screen = _parse_activity(
+        client.get('/general-ledger?financial_year=2025').get_data(as_text=True))
+    assert screen['ca.810.001']['debits'] == float(BOUND_BANK_DR)
+    assert screen['ca.810.001']['credits'] == float(BOUND_BANK_CR)
+    assert screen['ca.810.001']['balance'] == float(BOUND_BANK_BAL)
+    assert screen['i.100.000']['credits'] == float(BOUND_IN_SALE)
+    assert screen['e.400.000']['debits'] == float(BOUND_IN_EXPENSE)
+
+
+def test_wo11025_off_chart_zero_net_suspense_shows_both_sides(canary_app):
+    """Off-chart Suspense synthetic with Dr and Cr non-zero, net 0.00 (M5).
+
+    Not an on-chart Account and not the on-chart zero-net bank already covered:
+    unassigned bank-stamped lines create the locked Suspense synthetic only.
+    """
+    from models import Account, CompanySettings
+    from services.tb_workspace_metrics import (
+        account_activity_rows_for_fy,
+        trial_balance_metrics_for_fy,
+    )
+
+    client, uid = _seed_off_chart_zero_net_suspense(canary_app)
+    with canary_app.app_context():
+        assert Account.query.filter_by(
+            user_id=uid, link='ca.900.000').first() is None
+        cs = CompanySettings.query.filter_by(user_id=uid).one()
+        metrics = trial_balance_metrics_for_fy(uid, cs, 2025)
+        helper = {
+            r['link']: r
+            for r in account_activity_rows_for_fy(uid, cs, 2025, metrics=metrics)
+        }
+
+    susp = helper.get('ca.900.000')
+    assert susp is not None, 'Off-chart Suspense must still appear at net 0.00'
+    assert susp['name'] == 'Suspense Account'
+    assert susp['debits'] == float(OFFCHART_SUSPENSE)
+    assert susp['credits'] == float(OFFCHART_SUSPENSE)
+    assert susp['balance'] == 0.0
+    assert abs(susp['debits'] - susp['credits'] - susp['balance']) < 0.005
+    # Distinct from the on-chart bank zero-net case already pinned elsewhere.
+    bank = helper['ca.810.001']
+    assert bank['debits'] == float(OFFCHART_SUSPENSE)
+    assert bank['credits'] == float(OFFCHART_SUSPENSE)
+    assert bank['balance'] == 0.0
+
+    screen = _parse_activity(
+        client.get('/general-ledger?financial_year=2025').get_data(as_text=True))
+    assert 'ca.900.000' in screen
+    assert screen['ca.900.000']['debits'] == float(OFFCHART_SUSPENSE)
+    assert screen['ca.900.000']['credits'] == float(OFFCHART_SUSPENSE)
+    assert screen['ca.900.000']['balance'] == 0.0
 
 
 # ---------------------------------------------------------------------------
