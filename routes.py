@@ -1235,7 +1235,9 @@ def financial_insights():
         insights_generator = FinancialInsightsGenerator()
 
         # Get AI-generated insights if available
-        financial_advice = session.get('financial_advice', {
+        from utils.insights_display import sanitize_financial_advice_for_display
+
+        financial_advice = sanitize_financial_advice_for_display(session.get('financial_advice', {
             'key_insights': [],
             'risk_factors': [],
             'optimization_opportunities': [],
@@ -1247,7 +1249,7 @@ def financial_insights():
                 'key_drivers': [],
                 'improvement_suggestions': []
                     }
-        })
+        }))
 
         return render_template('financial_insights.html',
                              transactions=transactions,
@@ -1336,16 +1338,20 @@ def generate_insights():
 
 def _parse_insights(insights_text):
     """Return the AI insights text for display."""
+    from utils.insights_display import plain_insights_text
+
     try:
         if not insights_text:
             return "No insights available."
-        return insights_text
+        return plain_insights_text(insights_text)
     except Exception as e:
         logger.error(f"Error parsing insights: {str(e)}")
         return "Unable to parse insights."
 
 def _extract_risk_factors(insights_text):
     """Extract risk factor bullet points from AI insights text."""
+    from utils.insights_display import plain_insights_list, plain_insights_text
+
     try:
         if not insights_text:
             return []
@@ -1361,12 +1367,18 @@ def _extract_risk_factors(insights_text):
                 risk_factors.append(line.lstrip('-•*· '))
             elif in_risk_section and line and not line.startswith(('-', '•', '*', '·')):
                 in_risk_section = False
-        return risk_factors if risk_factors else [insights_text[:200]] if insights_text else []
+        if risk_factors:
+            return plain_insights_list(risk_factors)
+        if insights_text:
+            return [plain_insights_text(insights_text[:200])]
+        return []
     except Exception:
         return []
 
 def _extract_opportunities(insights_text):
     """Extract optimization opportunity bullet points from AI insights text."""
+    from utils.insights_display import plain_insights_list
+
     try:
         if not insights_text:
             return []
@@ -1382,12 +1394,14 @@ def _extract_opportunities(insights_text):
                 opportunities.append(line.lstrip('-•*· '))
             elif in_opp_section and line and not line.startswith(('-', '•', '*', '·')):
                 in_opp_section = False
-        return opportunities if opportunities else []
+        return plain_insights_list(opportunities) if opportunities else []
     except Exception:
         return []
 
 def _extract_recommendations(insights_text):
     """Extract strategic recommendation bullet points from AI insights text."""
+    from utils.insights_display import plain_insights_list
+
     try:
         if not insights_text:
             return []
@@ -1403,7 +1417,7 @@ def _extract_recommendations(insights_text):
                 recommendations.append(line.lstrip('-•*· '))
             elif in_rec_section and line and not line.startswith(('-', '•', '*', '·')):
                 in_rec_section = False
-        return recommendations if recommendations else []
+        return plain_insights_list(recommendations) if recommendations else []
     except Exception:
         return []
 
