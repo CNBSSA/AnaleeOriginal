@@ -20,6 +20,13 @@ _HR_LINE = re.compile(r'^\s*(\*{3,}|-{3,}|_{3,})\s*$')
 _HR_LINE_SPACED = re.compile(r'^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})\s*$')
 _SETEXT_UNDERLINE = re.compile(r'^(=+|-+)\s*$')
 _TABLE_SEPARATOR_CELL = re.compile(r'^:?-{1,}:?$')
+# Fenced code blocks (``` or ~~~), optional info string; closer must be >= opener length.
+_FENCE_LINE = re.compile(
+    r'^(?P<indent> {0,3})'
+    r'(?P<bq>(?:>\s*)*)'
+    r'(?P<mark>(`{3,}|~{3,}))'
+    r'(?P<trail>[^\n]*)$',
+)
 
 
 def _split_md_table_cells(line: str) -> list[str] | None:
@@ -104,6 +111,60 @@ def _peel_blockquote_inner(line: str) -> str | None:
     return line[match.end():]
 
 
+def _parse_fence_line(line: str):
+    """Return (indent, blockquote_prefix, fence_char, fence_len, trailing) or None."""
+    body = line.rstrip('\r\n')
+    match = _FENCE_LINE.match(body)
+    if not match:
+        return None
+    mark = match.group('mark')
+    return (
+        match.group('indent'),
+        match.group('bq'),
+        mark[0],
+        len(mark),
+        match.group('trail').strip(),
+    )
+
+
+def _fence_line_is_closer(parsed, open_char: str, open_len: int) -> bool:
+    _indent, _bq, char, length, trail = parsed
+    return char == open_char and length >= open_len and trail == ''
+
+
+def _strip_fenced_code_blocks(text: str) -> str:
+    """Remove fence marker lines; keep inner text for the normal plain-text pipeline."""
+    lines = text.split('\n')
+    out_lines: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        parsed = _parse_fence_line(lines[idx])
+        if parsed is None:
+            out_lines.append(lines[idx])
+            idx += 1
+            continue
+        _indent, _bq, open_char, open_len, _open_trail = parsed
+        inner: list[str] = []
+        idx += 1
+        closed = False
+        while idx < len(lines):
+            inner_parsed = _parse_fence_line(lines[idx])
+            if inner_parsed is not None and _fence_line_is_closer(
+                    inner_parsed, open_char, open_len):
+                idx += 1
+                closed = True
+                break
+            peeled = _peel_blockquote_inner(lines[idx])
+            inner.append(peeled if peeled is not None else lines[idx])
+            idx += 1
+        if closed:
+            out_lines.extend(inner)
+        else:
+            # Unclosed fence: opener dropped; inner lines stay visible plain text.
+            out_lines.extend(inner)
+    return '\n'.join(out_lines)
+
+
 def _strip_markdown_structure(text: str) -> str:
     lines = text.split('\n')
     out_lines: list[str] = []
@@ -164,7 +225,8 @@ def plain_insights_text(text: str) -> str:
     """Strip markdown structure, list bullets, and emphasis; keep visible text unchanged."""
     if not text:
         return text
-    out = _strip_markdown_structure(text)
+    out = _strip_fenced_code_blocks(text)
+    out = _strip_markdown_structure(out)
     for pattern in (_BOLD_STAR, _BOLD_UNDER):
         out = pattern.sub(r'\1', out)
     lines = []

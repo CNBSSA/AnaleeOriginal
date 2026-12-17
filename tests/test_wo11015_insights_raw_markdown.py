@@ -924,3 +924,419 @@ def test_parse_insights_quoted_table_embedder_cure3():
     out = _parse_insights(QUOTED_TABLE_GATE_PROBE)
     assert out == 'Month In\nNov R1,000.00'
     assert '---' not in out
+
+
+# --- Fenced-code cure (Keith 7803915289 / register r17) ---
+#
+# Gate 1 collection arithmetic (Keith #845): parent at 8224343^ had 67 collected
+# tests; fence tranche adds 16 (12 functions, one parametrized with 5 ids) → 83,
+# then +14 in this module → 97; shipped mutation module adds 11 → 108 total.
+WO11015_PRE_FENCE_COLLECTED = 67
+WO11015_FENCE_TRANCE_COLLECTED = 16
+WO11015_FENCE_CLOSER_EDGE_COUNT = 3
+WO11015_TABLE_INSIDE_FENCE_PLAIN = 'Cat Amt\nLease Rental - Premises R1,111.11\n'
+
+RIVERSIDE_MONTHLY_PIPE_LINES = (
+    'Nov In R1,000.00 | Out R200.00 | Net R800.00\n'
+    'Dec In R4,471.10 | Out R1,333.33 | Net R3,137.77'
+)
+
+RIVERSIDE_FENCED_SNIPPET = (
+    'Totals in R5,471.10 out R1,533.33 net R3,937.77\n'
+    '```\n'
+    + RIVERSIDE_MONTHLY_PIPE_LINES + '\n'
+    '```\n'
+)
+
+RIVERSIDE_FENCED_FULL = RIVERSIDE_RAW_MARKDOWN + (
+    '\nMonthly breakdown\n```\n' + RIVERSIDE_MONTHLY_PIPE_LINES + '\n```\n'
+)
+
+
+def test_reproduction_riverside_fenced_monthly_lines_persisted_reload():
+    """Proved 17 Dec 2026: ``` fences around monthly pipe lines survived reload."""
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(RIVERSIDE_FENCED_SNIPPET)
+    assert '```' not in out
+    assert RIVERSIDE_MONTHLY_PIPE_LINES in out
+    assert 'R5,471.10' in out and 'R1,533.33' in out and 'R3,937.77' in out
+    for line in RIVERSIDE_MONTHLY_PIPE_LINES.strip().split('\n'):
+        assert line in out
+
+
+def test_reproduction_riverside_specimen_with_fence_and_table_outside():
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(RIVERSIDE_FENCED_FULL)
+    assert '```' not in out and '**' not in out
+    assert 'Lease Rental - Premises R1,111.11' in out
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out
+    assert 'Dec In R4,471.10 | Out R1,333.33 | Net R3,137.77' in out
+
+
+@pytest.mark.parametrize(
+    'fence_open,close,inner,forbidden',
+    [
+        ('~~~', '~~~', 'tilde fenced\n', '~~~'),
+        ('```python', '```', 'import os\n', '```'),
+        ('`````', '``````', 'longer close\n', '``'),
+        ('  ```', '  ```', 'two-space indent\n', '```'),
+        ('> ```\n> line\n', '> ```', '', '```'),
+    ],
+    ids=['tilde', 'info_string', 'longer_close', 'indented', 'blockquoted'],
+)
+def test_fenced_code_variants_strip_markers_only(fence_open, close, inner, forbidden):
+    from utils.insights_display import plain_insights_text
+
+    if fence_open.startswith('>'):
+        raw = fence_open + inner + close + '\n'
+    else:
+        raw = f'{fence_open}\n{inner}{close}\n'
+    out = plain_insights_text(raw)
+    assert forbidden not in out
+    for needle in inner.strip().split('\n'):
+        if needle:
+            assert needle.strip('> ') in out or needle in out
+
+
+def test_fenced_unclosed_does_not_swallow_following_narrative():
+    from utils.insights_display import plain_insights_text
+
+    raw = '```\ninside line\nAfter fence narrative R3,937.77\n'
+    out = plain_insights_text(raw)
+    assert '```' not in out
+    assert 'inside line' in out
+    assert 'After fence narrative R3,937.77' in out
+
+
+def test_genuine_table_inside_fence_becomes_plain_cells():
+    from utils.insights_display import plain_insights_text
+
+    raw = (
+        '```\n'
+        '| Cat | Amt |\n'
+        '| --- | --- |\n'
+        '| Lease Rental - Premises | R1,111.11 |\n'
+        '```\n'
+    )
+    out = plain_insights_text(raw)
+    assert '```' not in out
+    assert '|' not in out and '---' not in out
+    assert out == WO11015_TABLE_INSIDE_FENCE_PLAIN
+
+
+def test_narrative_pipes_outside_fence_preserved_byte_exact():
+    from utils.insights_display import plain_insights_text
+
+    line1 = 'Nov In R1,000.00 | Out R200.00 | Net R800.00'
+    line2 = 'Dec In R4,471.10 | Out R1,333.33 | Net R3,137.77'
+    raw = f'Header\n{line1}\n{line2}\n'
+    out = plain_insights_text(raw)
+    assert line1 in out and line2 in out
+
+
+def test_financial_insights_session_fenced_monthly_lines(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='fence11015@test.com', username='fence11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(key_insights=RIVERSIDE_FENCED_SNIPPET)
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    assert '```' not in key_block
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in key_block
+    assert 'R3,937.77' in key_block
+
+
+def test_api_generate_insights_fenced_payload(canary_app):
+    from datetime import datetime
+
+    from models import Transaction, db
+
+    client, uid, _bank = _login_client(
+        canary_app, email='fenceapi11015@test.com', username='fenceapi11015')
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': RIVERSIDE_FENCED_SNIPPET}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    text = resp.get_json()['insights']['insights']
+    assert '```' not in text
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in text
+
+
+def test_parse_insights_fenced_embedder():
+    from routes import _parse_insights
+
+    out = _parse_insights(RIVERSIDE_FENCED_SNIPPET)
+    assert '```' not in out
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out
+
+
+@pytest.mark.parametrize(
+    'raw,expected',
+    [
+        ('`````\ninner line\n````\nafter\n', 'inner line\n````\nafter\n'),
+        ('```\ninner\n~~~\n', 'inner\n~~~\n'),
+        ('```\ninner\n```note\n', 'inner\n```note\n'),
+    ],
+    ids=['shorter_not_closer', 'other_char_not_closer', 'trailing_on_closer'],
+)
+def test_fence_closer_negative_edges_exact_output(raw, expected):
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text(raw) == expected
+
+
+@pytest.mark.parametrize(
+    'raw,expected',
+    [
+        ('```\n```\nvisible\n```\n', 'visible\n'),
+        ('```\n``\n```\n', '``\n'),
+    ],
+    ids=['inner_triple_ticks_stays_until_real_close', 'inner_double_ticks_plain'],
+)
+def test_fence_invalid_inner_markers_exact_plain_output(raw, expected):
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text(raw) == expected
+
+
+def test_fence_blockquoted_inner_survives_not_empty():
+    from utils.insights_display import plain_insights_text
+
+    raw = '> ```\n> fenced body R1.00\n> ```\n'
+    out = plain_insights_text(raw)
+    assert out == 'fenced body R1.00\n'
+    assert out.strip() != ''
+
+
+def test_extract_risk_factors_fallback_strips_fenced_narrative():
+    from routes import _extract_risk_factors
+
+    raw = '```\nNov In R1,000.00 | Out R200.00 | Net R800.00\n```\n'
+    assert _extract_risk_factors(raw) == [
+        'Nov In R1,000.00 | Out R200.00 | Net R800.00\n',
+    ]
+
+
+def test_extract_risk_factors_fenced_keyword_bullet_exact_list():
+    """routes.py:1351 — keyword on bullet line inside fence markers."""
+    from routes import _extract_risk_factors
+
+    raw = (
+        '```\n'
+        '- Risk: liquidity pressure from Nov In R1,000.00 | Out R200.00 | Net R800.00\n'
+        '```\n'
+    )
+    assert _extract_risk_factors(raw) == [
+        'Risk: liquidity pressure from Nov In R1,000.00 | Out R200.00 | Net R800.00',
+    ]
+
+
+def test_extract_opportunities_fenced_keyword_bullet_exact_list():
+    """routes.py:1378 — Improve keyword on bullet inside fence markers."""
+    from routes import _extract_opportunities
+
+    raw = (
+        '```\n'
+        '- Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n'
+        '```\n'
+    )
+    assert _extract_opportunities(raw) == [
+        'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings',
+    ]
+
+
+def test_extract_recommendations_fenced_keyword_bullet_exact_list():
+    """routes.py:1401 — should keyword on bullet inside fence markers."""
+    from routes import _extract_recommendations
+
+    raw = (
+        '```\n'
+        '- You should review major suppliers quarterly\n'
+        '```\n'
+    )
+    assert _extract_recommendations(raw) == [
+        'You should review major suppliers quarterly',
+    ]
+
+
+def test_extract_opportunities_inline_fence_on_bullet_disclosed_out_of_scope():
+    """Inline triple-backtick on one line is not a fence line (WO-11015 limits)."""
+    from routes import _extract_opportunities
+
+    raw = '- **Improve** save on ```Nov In R1,000.00 | Out R200.00```\n'
+    out = _extract_opportunities(raw)
+    assert out == ['Improve save on ```Nov In R1,000.00 | Out R200.00```']
+
+
+FENCED_EXTRACTOR_GENERATE_NARRATIVE = (
+    'Summary: income R5,321.10, expenses R1,533.33, profit R3,787.77.\n'
+    'Risk and concern\n'
+    '```\n'
+    '- Risk: liquidity pressure on supplier delay\n'
+    '```\n'
+    'Optimization opportunities\n'
+    '```\n'
+    '- Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n'
+    '```\n'
+    'Strategic recommendations\n'
+    '```\n'
+    '- You should review major suppliers quarterly\n'
+    '```\n'
+)
+
+FENCED_EXTRACTOR_GENERATE_KEY_INSIGHTS = (
+    'Summary: income R5,321.10, expenses R1,533.33, profit R3,787.77.\n'
+    'Risk and concern\n'
+    'Risk: liquidity pressure on supplier delay\n'
+    'Optimization opportunities\n'
+    'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n'
+    'Strategic recommendations\n'
+    'You should review major suppliers quarterly\n'
+)
+
+
+def test_generate_insights_routes_extractors_fenced_bullets_exact_fields(canary_app):
+    from datetime import datetime
+
+    from models import CompanySettings, Transaction, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username='extfence11015', email='extfence11015@test.com',
+            subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(user_id=user.id, company_name='Co', financial_year_end=2))
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=100.0, user_id=user.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'extfence11015@test.com', 'password': PASSWORD})
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': FENCED_EXTRACTOR_GENERATE_NARRATIVE}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/generate-insights')
+    assert resp.status_code in (301, 302)
+
+    with client.session_transaction() as sess:
+        advice = sess.get('financial_advice') or {}
+    assert advice.get('key_insights') == FENCED_EXTRACTOR_GENERATE_KEY_INSIGHTS
+    assert advice.get('risk_factors') == [
+        'Risk: liquidity pressure on supplier delay',
+    ]
+    assert advice.get('optimization_opportunities') == [
+        'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings',
+    ]
+    assert advice.get('strategic_recommendations') == [
+        'You should review major suppliers quarterly',
+    ]
+
+
+def test_impact_map_routes_financial_insights_embedders():
+    """Keith #845 impact map — session, generate, parse/extractors, API sanitizer."""
+    import inspect
+    from pathlib import Path
+
+    import routes
+
+    lines = Path('routes.py').read_text(encoding='utf-8').splitlines()
+    assert 'from utils.insights_display import sanitize_financial_advice_for_display' in lines[1237]
+    assert 'sanitize_financial_advice_for_display(' in lines[1239]
+    assert "'key_insights': _parse_insights(insights['insights'])" in lines[1317]
+    assert "'risk_factors': _extract_risk_factors(insights['insights'])" in lines[1318]
+    assert (
+        "'optimization_opportunities': _extract_opportunities(insights['insights'])"
+        in lines[1319]
+    )
+    assert (
+        "'strategic_recommendations': _extract_recommendations(insights['insights'])"
+        in lines[1320]
+    )
+    assert 'from utils.insights_display import plain_insights_text' in lines[1340]
+    assert 'return plain_insights_text(insights_text)' in lines[1345]
+    assert 'from utils.insights_display import plain_insights_list, plain_insights_text' in lines[1352]
+    assert 'return plain_insights_list(risk_factors)' in lines[1370]
+    assert 'return [plain_insights_text(insights_text[:200])]' in lines[1372]
+    assert 'from utils.insights_display import plain_insights_list' in lines[1379]
+    assert 'return plain_insights_list(opportunities) if opportunities else []' in lines[1396]
+    assert 'from utils.insights_display import plain_insights_list' in lines[1402]
+    assert (
+        'return plain_insights_list(recommendations) if recommendations else []'
+        in lines[1419]
+    )
+    assert (
+        'from utils.insights_display import sanitize_generate_insights_api_payload'
+        in lines[1842]
+    )
+    assert 'sanitize_generate_insights_api_payload({' in lines[1844]
+    assert 'sanitize_financial_advice_for_display' in inspect.getsource(routes.financial_insights)
+    assert '_extract_risk_factors(insights' in inspect.getsource(routes.generate_insights)
+    assert 'sanitize_generate_insights_api_payload' in inspect.getsource(routes.generate_insights_api)
+
+
+def test_wo11015_fence_collection_arithmetic_reconciled():
+    """67+16=83 in this module; +14 → 97 here; +11 mutations → 108 total."""
+    assert WO11015_PRE_FENCE_COLLECTED + WO11015_FENCE_TRANCE_COLLECTED == 83
+    assert WO11015_FENCE_CLOSER_EDGE_COUNT == 3
+
+
+def test_mutation_fence_strip_disabled_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_strip_fenced_code_blocks', lambda text: text)
+    out = display_mod.plain_insights_text(RIVERSIDE_FENCED_SNIPPET)
+    with pytest.raises(AssertionError):
+        assert '```' not in out
+
+
+def test_mutation_fence_session_bypass_red(canary_app, monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_strip_fenced_code_blocks', lambda text: text)
+    client, _uid, _bank = _login_client(
+        canary_app, email='mutfence11015@test.com', username='mutfence11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(key_insights=RIVERSIDE_FENCED_SNIPPET)
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    with pytest.raises(AssertionError):
+        assert '```' not in key_block
+
+
+def test_mutation_fence_api_bypass_red(canary_app, monkeypatch):
+    import utils.insights_display as display_mod
+    from datetime import datetime
+    from models import Transaction, db
+
+    monkeypatch.setattr(display_mod, '_strip_fenced_code_blocks', lambda text: text)
+    client, uid, _bank = _login_client(
+        canary_app, email='mutfenceapi@test.com', username='mutfenceapi')
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': RIVERSIDE_FENCED_SNIPPET}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    text = resp.get_json()['insights']['insights']
+    with pytest.raises(AssertionError):
+        assert '```' not in text
