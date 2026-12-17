@@ -4,20 +4,20 @@
 **Authority:** Chairman, 16 Dec 2026 — *plan first, recommended*; Keith launch terms — **no higher AI spend and no frozen-file code until the Chairman rules on this cured plan.**  
 **Stage:** PLAN ONLY (docs cure on Gate 1 **NOT A PASS** — no product code in this commit).
 
-## Launch verification (re-proved, docs cure, 17 Dec 2026)
+## Launch verification (re-proved, narrow docs cure #2, 17 Dec 2026)
 
-| Check | Expected (Keith Gate 1) | Actual (this cure) |
-|-------|-------------------------|-------------------|
+| Check | Expected (Keith Gate 1 comment 7795059530) | Actual (this cure) |
+|-------|------------------------------------------|-------------------|
 | Repository | `CNBSSA/AnaleeOriginal` | Same |
 | Branch | `wo-11377-insights-truncation-plan` | Same |
-| Plan `HEAD` (40) | `dc6a851f6c97c5da63c7866b6cd1d59a62b30cb2` | Match |
-| Plan branch `HEAD^{tree}` (40) | `78ec7ea12401b194cd140fed2c64a3a85ddeb1ae` | Match |
-| Gated parent #11015 (40) | `b744a089d4bf0c68055d25cbdbaff94b498a313d` | Parent of `dc6a851` |
+| Gated branch tip before this commit (40) | `1885323f30caa82a3ad78c0b058871c696286848` | Parent of this docs commit |
+| Prior plan parent / code base (40) | `dc6a851f6c97c5da63c7866b6cd1d59a62b30cb2` | Parent of `1885323f` |
+| Prior plan tree (40) | `fded938a70fcd31d6ceb8903db32643554252d29` | `1885323f^{tree}` match |
 | Merged `develop` (40) | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` | `origin/develop` match |
 | `develop^{tree}` (40) | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` | `origin/develop^{tree}` match |
-| Code identity | Plan base tree = merged `develop` tree | **Identical** — re-proof valid |
+| Code identity | Plan narrative targets merged `develop` code tree | **Identical** — material movement **none**; proceed |
 | `main` (40) | `5038c3cdb4f002d93151ca0d96a99797287b2ce6` | Unchanged (not rechecked) |
-| Diff vs `develop` | Docs only | **Only** `docs/wo-11377-insights-truncation-plan.md` (+lines; nothing deleted) |
+| Diff vs `develop` | Docs only | **Only** `docs/wo-11377-insights-truncation-plan.md` |
 
 **CI fence (from `.github/workflows/ci.yml`, not run locally, not claimed):** job `test` → `pytest tests/ -q`; job `migrate-postgres` → `flask db upgrade` then `pytest tests/test_postgres_migrations.py -q`.
 
@@ -75,9 +75,10 @@ sequenceDiagram
     participant SESS as session.financial_advice
 
     UI->>POST: POST /generate-insights
-    POST->>ST: analyze_statement_transactions (1st)
+    POST->>ST: analyze_statement_transactions (1st, routes.py:1305)
     POST->>AI: generate_insights(transaction_data)
-    AI->>ST: analyze_statement_transactions (2nd, inside generator)
+    AI->>ST: analyze_statement_transactions (2nd, ai_insights.py:154)
+    AI->>ST: analyze_statement_transactions (3rd, _prepare_transaction_summary ai_insights.py:242-243)
     AI->>CAT: latest transaction description (conditional)
     AI->>AI: Claude messages.create max_tokens 300 prod / 500 dev
     Note over AI: stop_reason not read; text only
@@ -92,9 +93,9 @@ sequenceDiagram
 
 `ai_insights.FinancialInsightsGenerator.generate_insights` (`ai_insights.py:151-228`):
 
-- Runs `analyze_statement_transactions` inside the generator (`ai_insights.py:154`) after the route already computed it (`routes.py:1305`) — duplicate **CPU** work, not duplicate prompt text.
+- Runs `analyze_statement_transactions` **three times** on the page POST path: route (`routes.py:1305`), generator entry (`ai_insights.py:154`), and again inside `_prepare_transaction_summary` (`ai_insights.py:242-243`) for `format_statement_analysis_for_prompt` — triple **CPU** work; the prompt embeds the statement block **once** (from the third call only).
 - Builds user prompt via `_prepare_transaction_summary` (`ai_insights.py:237-303`): ledger totals, income bridge, **one** `format_statement_analysis_for_prompt(...)` block (`ai_insights.py:242-288`), category breakdown, latest transaction line. The statement block appears **once** in the prompt string (Keith correction: not twice).
-- **Conditional paid call:** `categorize_transaction(latest_transaction['description'])` (`ai_insights.py:163-175`) when `self.client`, `latest_transaction`, and description exist — see §6. Same pattern as held **#11033**; coordinate, do not absorb.
+- **Conditional paid call:** `categorize_transaction(latest_transaction['description'])` (`ai_insights.py:167`) uses **bracket access** (not `.get`) — missing `description` raises `KeyError` into the outer handler; build should use `.get('description', '')` when touching this line. See §6 for `nlp_utils` swallow behaviour. Same pattern as held **#11033**; coordinate, do not absorb.
 - **Single** narrative call: free-text instruction, **no section contract** (`ai_insights.py:190-198`).
 - `max_tokens`: **300** production / **500** otherwise (`ai_insights.py:181-188`). Same in `generate_transaction_insights` (`ai_insights.py:104-105`).
 - Response: `insights = response.content[0].text` only — **`stop_reason` never read** (`ai_insights.py:200-201`).
@@ -167,25 +168,36 @@ Exact display titles from `financial_insights.html` (parser accepts ATX `## Key 
 
 | Session key | Section title | Content rule |
 |-------------|---------------|--------------|
-| `key_insights` | **Key Insights** | **Only** body under this header until the next section header — **never** the full model blob and **never** duplicate Risk/Opp/Rec bullets. Stored as `str` (or legacy `list` dict branch unchanged for old sessions). |
-| `risk_factors` | **Risk Factors** | List of bullet lines under this header only. |
-| `optimization_opportunities` | **Optimization Opportunities** | List under this header only. |
-| `strategic_recommendations` | **Strategic Recommendations** | List under this header only. |
+| `key_insights` | **Key Insights** | **Only** body under this header until the next recognised section header — **never** the full model blob, **never** Risk/Opp/Rec bullets, **never** unmatched preamble/postamble. **New sessions:** always `str` (joined plain lines). **Legacy sessions:** existing `list` of dicts branch in `financial_insights.html:115-149` unchanged. |
+| `risk_factors` | **Risk Factors** | `list[str]` — bullet bodies only under this header. |
+| `optimization_opportunities` | **Optimization Opportunities** | `list[str]` under this header only. |
+| `strategic_recommendations` | **Strategic Recommendations** | `list[str]` under this header only. |
 
-**Bullet rule for parser:** lines starting with `-`, `•`, `*`, or `·` after a header; numbered lists (`1.` / `1)`) map to bullets in parser (degradation). Prose paragraphs under a header → single plain string entry for that section **or** honest placeholder (see §3.3).
+**Bullet rule for parser:** lines starting with `-`, `•`, `*`, or `·` after a header; numbered lists (`1.` / `1)`) normalised to bullet bodies before sanitize.
 
-**Prompt rule (Option A):** Model must emit exactly those four headers in order, each followed by one-or-more `- ` bullets; no prose-only sections.
+**Prose-only section (single rule — no §3.2 vs §3.3 split):** non-empty prose with no bullets under a recognised header → store **one** `list[str]` item: *"No structured points were returned for this section."* (then optional §5 deterministic fill if flags allow). Do **not** stuff prose into Key Insights.
+
+**Duplicate / out-of-order headers:** first occurrence wins; content before the first recognised header is discarded (not appended to Key). A repeated header starts a fresh section body (later duplicate bodies replace earlier only if non-empty — prefer **first** non-empty block per title to avoid flip-flop).
+
+**Basic fallback blob** (`analysis_type: basic`, `ai_insights.py:339-347`): not markdown-contract-shaped. Parser treats it as **unstructured**: Key gets a **short** deterministic summary string from `statement_analysis` totals/trend (§5); three list sections get §5 placeholders only — **do not** run legacy keyword scrapers on the basic blob.
+
+**Generic-exception placeholder string** (`ai_insights.py:211`, narrative path): same as malformed — `narrative_complete: False`; parser yields placeholders + §5 where allowed; Key shows incompleteness banner, not “fully usable AI narrative”.
+
+**Prompt contract location (frozen re-open):** user message template at `ai_insights.py:197` and system string at `ai_insights.py:193-196` (replace with §3 header/bullet contract under Option A). Fallback string assembly at `ai_insights.py:339-347` is **out of prompt contract** but **in** scoped re-open for flags (§10).
+
+**Prompt rule (Option A):** Model must emit exactly those four display titles as headers (ATX `##` or plain line), **in order**, each followed by one-or-more `- ` bullets; no prose-only sections.
 
 ### 3.3 Malformed / degradation (no invented figures)
 
 | Input shape | Parser behaviour |
 |-------------|------------------|
-| Missing header / wrong order | Best-effort split; unmatched trailing text **not** dumped into Key; surface `narrative_parse_warning` in session/API metadata |
-| Prose-only section | Single-item list with neutral copy: *"No structured points were returned for this section."* |
-| Markdown table in section | After per-field `plain_insights_text`, table rows become plain lines (existing #11015 behaviour) |
-| Numbered list | Normalized to bullets before sanitize |
-| Empty section after parse | See §5 deterministic / placeholder rules |
-| Entire model string empty | Key: *"No insights available."*; lists empty; completeness per §4 |
+| Missing header / wrong order | Best-effort split by recognised titles; preamble/postamble/trailing unmatched text **discarded** — **not** dumped into Key |
+| Prose-only section | One list item: *"No structured points were returned for this section."* (§3.2) |
+| Markdown table in section | Per-field `plain_insights_text` after extract (#11015 table rows → plain lines) |
+| Numbered list | Normalised to bullet bodies, then sanitize |
+| Empty section after parse | §5 placeholder or honest empty `[]` + optional deterministic fill |
+| Entire model string empty | Key: *"No insights available."*; lists `[]`; `narrative_complete` per §4 |
+| Normal `stop_reason` but parse incomplete | `narrative_complete: True` **only** if `stop_reason` is normal **and** all four sections parsed with at least one bullet or allowed placeholder; else `narrative_parse_warning` + incomplete UX (§4) — **must not** present as fully usable |
 
 ### 3.4 Session and API shapes
 
@@ -203,85 +215,107 @@ financial_advice = {
 }
 ```
 
-**Build adds (additive keys):**
+**Build adds (additive keys on session **and** nested `insights` in API JSON):**
 
-- `narrative_complete: bool | None` — `None` = legacy session (unknown); `False` = truncated/refusal/error path; `True` = normal model stop (not `max_tokens`).
-- `narrative_stop_reason: str | None` — raw Anthropic `stop_reason` when narrative call ran; omitted on fallback with no call.
+- `narrative_complete: bool | None` — `None` = legacy session (unknown); `False` = truncated, refusal, error, fallback, parse-failure, or `max_tokens`; `True` = normal model stop **and** contract parse satisfied (§3.3 last row).
+- `narrative_stop_reason: str | None` — raw Anthropic `stop_reason` when narrative `messages.create` ran; `null` when no narrative call.
+- `narrative_parse_warning: str | None` — short machine-oriented hint when parse partial (e.g. `missing_header:Optimization Opportunities`); `null` when clean parse.
 
-**Does not store** `category_suggestion` in session (generator returns it but route drops it) — #11033 coordination in §9.
+**Does not store** `category_suggestion` in page session (generator returns it but `routes.generate_insights` drops it) — #11033 coordination in §10.
 
 **GET default** (`routes.py:1240-1252`): empty lists, `statement_analysis: None`, empty cash-flow dict — bank card hidden until Generate (`financial_insights.html:28`).
 
-**API** (`/api/generate-insights`): continues to return generator dict under `insights` (includes `category_suggestion`, `insights` string, `statement_analysis`); sanitization (`utils/insights_display.py:260-274`) strips markdown on nested strings only. **Build:** add `narrative_complete` / `narrative_stop_reason` on generator return value; API sanitizer passes them through unchanged.
+**API** (`routes.py:1806-1852`, `/api/generate-insights`): returns generator dict under `insights` (includes `category_suggestion`, raw `insights` string, `statement_analysis`); `sanitize_generate_insights_api_payload` (`utils/insights_display.py:260-274`) strips markdown on narrative strings only. **Build:** copy all three metadata keys on every generator return path; sanitizer **pass-through** without stripping.
 
-**Old sessions:** missing new keys → template treats as **unknown** (show optional “generation may be incomplete” only when flag explicitly `False`; do not assert complete when `None`).
+**Old sessions:** missing new keys → treat completeness as **unknown** (no “all good” banner; show incomplete banner only when `narrative_complete is False`).
 
 ---
 
 ## 4. Completeness metadata (cures blocker 4)
 
-**Rule:** JSON `"complete": true` from a schema (Option B) is **not** a substitute for `stop_reason` + server-side `narrative_complete`. The generator must set flags from the **API response** and path.
+**Rule:** JSON `"complete": true` from a schema (Option B) is **not** a substitute for server-side `narrative_complete` derived from `stop_reason` **and** parse outcome. Every generator return and every route outcome must set or omit flags consistently.
 
-| Path | `narrative_complete` | `narrative_stop_reason` | Notes |
-|------|----------------------|-------------------------|-------|
-| Narrative call OK, `stop_reason` end_turn (or provider “normal”) | `True` | value | Downstream may show no incomplete banner |
-| `stop_reason == max_tokens` | `False` | `max_tokens` | Incomplete banner on Key Insights |
-| Other stops (`refusal`, unknown, null) | `False` | as returned | Never treat as complete |
-| `not self.client` → fallback (`ai_insights.py:155-158`) | `False` | `null` | `analysis_type: basic` |
-| Categorize `APIError` / `RateLimitError` → fallback (`ai_insights.py:168-171`) | `False` | `null` | No narrative call |
-| Categorize generic `Exception` → continue (`ai_insights.py:172-175`) | Set from **narrative** call only | — | Categorisation failure does not imply narrative complete |
-| Narrative `anthropic.APIError` → fallback (`ai_insights.py:204-207`) | `False` | `null` |
-| Narrative generic `Exception` → **still `success: True`** with placeholder string (`ai_insights.py:208-211`) | **`False`** | `null` | **Defect today:** looks successful; build must flag incomplete |
-| Critical outer `Exception` → fallback (`ai_insights.py:230-235`) | `False` | `null` |
-| `_generate_fallback_insights` | `False` | `null` | `analysis_type: basic` |
+| Path | `success` (today) | `narrative_complete` | `narrative_stop_reason` | `narrative_parse_warning` | Page / API behaviour |
+|------|-------------------|----------------------|-------------------------|---------------------------|----------------------|
+| Narrative OK, normal stop, parse OK | `True` | `True` | e.g. `end_turn` | `null` | Full UI; AI badge rules §5.2 |
+| Narrative OK, normal stop, parse partial | `True` | **`False`** | normal | set | Incomplete banner; §5 placeholders; **not** “fully usable” |
+| `stop_reason == max_tokens` | `True` | `False` | `max_tokens` | optional | Incomplete banner even if parser extracted partial sections |
+| Other stops / null `stop_reason` | `True` | `False` | as returned | set if parse attempted | Never “complete” |
+| `not self.client` → fallback (`ai_insights.py:155-158`) | `True` | `False` | `null` | `null` | `analysis_type: basic`; §5 Key summary |
+| Categorize `APIError` / `RateLimitError` in **generator** (`ai_insights.py:168-171`) | `True` (fallback) | `False` | `null` | `null` | No narrative call |
+| `categorize_transaction` API/generic failure **inside nlp_utils** (`nlp_utils.py:87-89`) — returns `other, 0.1, Service error:…` **without raising** | `True` (narrative continues) | From narrative + parse only | — | — | **Build test:** no false `True` on skipped narrative; categorisation degradation is **non-fatal** |
+| Categorize generic `Exception` in generator (`ai_insights.py:172-175`) | `True` | From narrative | — | — | Continues with `Categorization unavailable` |
+| Narrative `anthropic.APIError` → fallback (`ai_insights.py:204-207`) | `True` (fallback) | `False` | `null` | `null` |
+| Narrative generic `Exception` (`ai_insights.py:208-211`) | **`True`** | **`False`** | `null` | `null` | Placeholder string; flash still “success” today — **build:** incomplete banner |
+| Critical outer `Exception` (`ai_insights.py:230-235`) | `True` (fallback) | `False` | `null` | `null` |
+| `_generate_fallback_insights` happy path (`ai_insights.py:352-367`) | `True` | `False` | `null` | `null` | `analysis_type: basic` |
+| `_generate_fallback_insights` invalid format (`ai_insights.py:368-378`) | **`False`** | `False` | `null` | `null` | **Page:** `insights.get('success')` false → flash error, **no session update** (`routes.py:1329-1330`) — flags never reach session |
+| `_generate_fallback_insights` except (`ai_insights.py:380-396`) | **`False`** | `False` | `null` | `null` | Same page flash; API still returns generator dict with `success: False` inside `insights` unless route maps it |
+| `routes.generate_insights` outer `except` (`routes.py:1334-1337`) | — | — | — | — | Flash error; session unchanged |
+| `routes.generate_insights_api` outer `except` (`routes.py:1850-1852`) | — | — | — | — | **HTTP 500** JSON `{error: …}`; no structured completion flags |
+| `routes.generate_insights_api` unconfigured company (`routes.py:1814-1816`) | — | — | — | — | **HTTP 400** JSON |
 
-**Propagation:** `routes.generate_insights` copies flags from `insights` dict into `financial_advice` when `success`; `sanitize_financial_advice_for_display` must **preserve** these keys (not listed today — add explicit pass-through). **Page session construction** is in `routes.py:1317-1327`, not only sanitizers (sanitizer already `dict(advice)` copy).
+**Propagation:** when `insights.get('success')` on page POST, copy all three metadata keys into `financial_advice` (`routes.py:1317-1327`). `sanitize_financial_advice_for_display` (`utils/insights_display.py:207-233`) must **preserve** them explicitly. On `success: False`, do not write partial `financial_advice` (today: flash only).
 
-**Out of recommended scope unless Chairman expands:** wiring the same flags through `generate_transaction_insights` return values and iCountant UI.
-
----
-
-## 5. Deterministic backfill / placeholders (cures blocker 5)
-
-`cash_flow_analysis_from_statement` (`statement_insights.py:252-303`) provides: `current_status` / `projected_trend` (trend text only), **at most one** `key_drivers` entry (top spending label), generic `improvement_suggestions` — **not** risk/opportunity narratives. **`unusual_amounts`, `recurring_payments`, full `top_spending`** come from `analyze_statement_transactions` on `statement_analysis` only.
-
-**Option D cannot infer “AI incomplete” from deterministic data alone** — it must read `narrative_complete` / `stop_reason` from the generator (frozen re-open). Deterministic fill runs only when parser left a section empty **and** flags allow honest supplementation.
-
-### 5.1 Per-section mapping (truthful only)
-
-| Empty AI section | Allowed deterministic fill (from `statement_analysis` / cash flow) | Forbidden |
-|------------------|------------------------------------------------------------------|-----------|
-| **Risk Factors** | Bullets built from **factual** fields only: each `unusual_amounts[]` → `Unusually large outflow: {description} — {reason}`; if `cash_flow_trend == 'declining'` add trend line from analysis; if no facts → **one** placeholder: *"No specific risks extracted from your statement patterns."* | Invented risk narrative; copying cash-flow prose as “risk” |
-| **Optimization Opportunities** | From `recurring_payments` (payee + typical amount); from `top_spending[1:]` as “review concentration in {label}”; if none → placeholder *"No optimization points derived from statement patterns."* | Generic AI-sounding advice; duplicating Cash Flow section verbatim |
-| **Strategic Recommendations** | At most: reuse `cash_flow_analysis['improvement_suggestions']` **as recommendations** only if Cash Flow card already shows them **and** copy states they are monitoring steps (or **skip** to avoid duplicate — **Chairman choice** in §9); if none → placeholder *"No strategic recommendations from automated analysis; review Bank statement analysis above."* | Echo ledger `Total Expenses: R…` as if strategic advice |
-| **Key Insights** (if empty parse) | Short deterministic summary: net + trend from `statement_analysis.totals` / `cash_flow_trend` **only** when `narrative_complete is False` | Full blob duplication of other sections |
-
-**Badge/copy:** Deterministic-filled sections should carry additive subtitle *(from your bank statement patterns)* or retain section headings unchanged (#11015: no menu removal). Do not mark deterministic bullets as *AI-generated*.
+**Out of recommended scope unless Chairman widens:** same flags on `generate_transaction_insights` (`ai_insights.py:65-141`) and iCountant JSON (`routes.py:1636-1711`) — impact rows §8 document no-touch / future.
 
 ---
 
-## 6. Cost and call accounting (cures blocker 6)
+## 5. Deterministic backfill / placeholders (cures blocker 6)
 
-Per **one** Financial Insights page Generate (`generate_insights` route), at merged-tree code:
+`cash_flow_analysis_from_statement` (`statement_insights.py:252-303`) provides trend text, one `key_drivers` line, and `improvement_suggestions` (generic monitoring lines tied to unusual/recurring **by reference**, not re-listing them). **`unusual_amounts`, `recurring_payments`, `top_spending`** already render under **Bank statement analysis** (`financial_insights.html:49-91`).
 
-| Call | When | Output cap (tokens) | Input notes |
-|------|------|---------------------|-------------|
-| `categorize_transaction` | `nlp_utils.py:58-89` — only if description non-empty, client available (`get_claude_client()`), and generator has `self.client` + latest row | **150** | Exceptions **swallowed** → `other, 0.1, Service error: …`; no call if no client / no latest / empty description |
-| `generate_insights` narrative | `ai_insights.py:190-198` | **300** prod / **500** dev | Prompt includes statement block **once** via `_prepare_transaction_summary`; structured section contract **adds input tokens** (four headers + instructions) — net may rise vs today’s one-liner ask even if ledger duplication trimmed |
-| `analyze_statement_transactions` | Twice (route + generator) | CPU only | Not billed as model tokens |
+**Gate:** deterministic backfill runs only when `narrative_complete is False` **or** `analysis_type == 'basic'` **and** the parser left the section empty or placeholder-only. Never backfill when AI parse produced real bullets for that section.
 
-**Not counted as extra narrative calls:** `/api/generate-insights` uses the same generator; no per-section split.
+### 5.1 Per-section mapping (recommended — non-duplicative)
 
-**Option E (rejected default):** four extra narrative calls would be **5× narrative + 1× categorize** per click — not default.
+| Empty AI list section | Fill rule | Rationale |
+|-----------------------|-----------|-----------|
+| **Risk Factors** | If `cash_flow_trend == 'declining'`: one bullet quoting trend text from `statement_analysis` (factual). Else **one** placeholder: *"See unusual amounts under Bank statement analysis above; no additional risks were generated."* | **Do not** re-list `unusual_amounts[]` (already on page). |
+| **Optimization Opportunities** | **One** placeholder only: *"See recurring payments and top spending under Bank statement analysis above."* | **Do not** emit “review concentration in {label}” advice bullets — that is interpretive, and top spend is already visible. |
+| **Strategic Recommendations** | **One** placeholder: *"No separate strategic recommendations; use Cash Flow Analysis and Bank statement analysis above."* | **Do not** copy `improvement_suggestions` — same strings already appear under **Cash Flow Analysis** (`financial_insights.html:206+`). |
+| **Key Insights** (empty / basic path) | Single `str`: period net + line count from `statement_analysis.totals` and trend label when present — e.g. *"Net R3,937.77 across 6 statement lines; trend stable."* (figures from real data only) | Never paste full basic AI blob or other sections’ bullets. |
 
-**Output cap choice (for Chairman — not invented price):**
+**Chairman choice (only if he rejects placeholders):** allow **one** cross-link bullet per section with different wording — default above is honest non-duplication.
 
-- Today **300** output tokens ≈ ~225 English words — tight for **four** bulleted sections.
-- Structured contract with ~2 bullets × 4 sections ≈ **400–650** output tokens typical; add margin for truncation safety.
-- **Reasoned range if raise approved (Option C subset):** production **550–750** tokens for `generate_insights` only; development **700–900**; keep `generate_transaction_insights` at 300/500 unless scope expanded.
-- **If cap unchanged (Option A default):** prompt must demand **short** bullets; completeness metadata becomes essential when model hits cap.
+### 5.2 Badge and copy (resolved for build)
 
-**Direction with Option A:** same **1 or 2** paid API calls (0–1 categorize + 1 narrative); output tokens unchanged unless Chairman raises cap; input tokens may **increase** (contract) or **decrease** if ledger boilerplate trimmed — net unknown without metering.
+| Condition | Key Insights badge (`financial_insights.html:108-109`) | Other AI sections |
+|-----------|--------------------------------------------------------|-------------------|
+| `analysis_type == 'ai_powered'` **and** `narrative_complete is True` | Show **AI-generated** (unchanged) | No badge today — leave headings only |
+| `analysis_type == 'basic'` **or** `narrative_complete is False` **or** deterministic Key summary | Show **Pattern-based summary** (replace badge text; same element — not a new menu) | No AI-generated implication |
+| Deterministic list placeholders in §5.1 | — | Optional muted suffix on first bullet: *(from your statement patterns)* — **not** “AI-generated” |
+
+Subtitles under Bank / Cash Flow cards stay as today (#11015 contract).
+
+---
+
+## 6. Cost and call accounting (cures blocker 5)
+
+### 6.1 Paid model calls — Financial Insights page POST (`routes.generate_insights`)
+
+| # | Call | Trigger (merged tree) | Output cap (tokens) |
+|---|------|------------------------|---------------------|
+| 0–1 | `nlp_utils.categorize_transaction` | `ai_insights.py:165-167` when `self.client`, `latest_transaction`, and non-empty description (after build: `.get('description')`) | **150** fixed (`nlp_utils.py:70`) |
+| 1 | `FinancialInsightsGenerator.generate_insights` narrative `messages.create` | `ai_insights.py:190-198` after categorisation path | **300** prod / **500** dev |
+
+**Total paid calls per page Generate:** **1 or 2** (always 1 narrative; +0 or +1 categorisation). Same for `/api/generate-insights` (`routes.py:1841`) — no extra route-level narrative.
+
+**Not paid:** `analyze_statement_transactions` runs **3×** on page path (`routes.py:1305`, `ai_insights.py:154`, `ai_insights.py:242-243`) and **+1×** inside fallback text build (`ai_insights.py:337-338`) when fallback runs — CPU only.
+
+### 6.2 Option E (rejected default)
+
+Four **additional** narrative calls (one per section) ⇒ **5 narrative + (0–1) categorisation = 5–6 paid calls** per click — **not** “automatically 5×” of today’s single narrative **output** budget; it multiplies **call count** and input duplication. Rejected unless Chairman explicitly approves spend.
+
+### 6.3 Output / input token posture (Chairman — no invented price)
+
+| Item | Today | Option A (default) | Option C (if Chairman raises cap) |
+|------|-------|-------------------|-----------------------------------|
+| Narrative `max_tokens` | 300 prod / 500 dev | Unchanged unless C | **550–750** prod, **700–900** dev (`generate_insights` only) |
+| Categorise `max_tokens` | 150 | 150 | 150 |
+| Typical narrative **output** need (4 sections × ~2 short bullets) | Often exceeds 300 | Completeness flags essential | Margin for truncation |
+
+Structured prompt **increases input** (four headers + rules); passing `statement_analysis` into `_prepare_transaction_summary` could **dedupe** the third `analyze_statement_transactions` — optional hygiene, **out of default scope** unless build audit approves.
 
 ---
 
@@ -293,7 +327,7 @@ All options keep Generate, all headings, and bank/cash deterministic cards.
 
 Structured prompt (§3), `stop_reason` → `narrative_complete`, replace scrapers with header parser, remove `[:200]`, per §4–5.
 
-**Freeze:** `ai_insights.py` — scoped re-open §9. **`routes.py`**, **`utils/insights_display.py`**, **`templates/financial_insights.html`** — non-frozen.
+**Freeze:** `ai_insights.py` — scoped re-open §10.1.4. **`routes.py`**, **`utils/insights_display.py`**, **`templates/financial_insights.html`** — non-frozen.
 
 ### Option B — JSON single call
 
@@ -319,118 +353,169 @@ Only as **backfill** in §5 after A; requires generator flags for incompleteness
 
 ## 8. Impact map (cures blocker 7)
 
-Each row: site → **#11377 regression test** in `tests/test_wo11377_insights_truncation.py` (new file). **Do not modify** #11015 tests; run them as CI fence.
+Primary regression file: `tests/test_wo11377_insights_truncation.py` (new). **Do not modify** #11015 tests; run full suite + `migrate-postgres` as CI fence.
 
-| # | File:line | Role | #11377 test name |
-|---|-----------|------|------------------|
-| 1 | `routes.py:1265-1327` | POST `generate_insights` — session assembly | `test_wo11377_post_generate_insights_session_sections_not_duplicated` |
-| 2 | `routes.py:1240-1252` | GET default `financial_advice` when no session | `test_wo11377_get_default_session_statement_analysis_none` |
-| 3 | `routes.py:1318` | `_parse_insights` → key (today: full blob) | `test_wo11377_key_insights_section_only_not_full_blob` |
-| 4 | `routes.py:1351-1376` | `_extract_risk_factors` same-line cancel + `[:200]` | `test_wo11377_risk_heading_same_line_clears_section_flag` + `test_wo11377_risk_factors_never_uses_first_200_chars_fallback` |
-| 5 | `routes.py:1378-1399` | `_extract_opportunities` | `test_wo11377_opportunities_empty_when_prose_only` |
-| 6 | `routes.py:1401-1422` | `_extract_recommendations` | `test_wo11377_recommendations_only_keyword_bullets_collected` |
-| 7 | `routes.py:1322-1325` | `statement_analysis` + `cash_flow_analysis_from_statement` | `test_wo11377_cash_flow_riverside_totals_unchanged` |
-| 8 | `routes.py:1424-1429` | `_analyze_cash_flow` **unused** | `test_wo11377_analyze_cash_flow_wrapper_matches_service` (documents dead path) |
-| 9 | `routes.py:1238-1258` | GET sanitize + render | `test_wo11377_get_financial_insights_incomplete_banner_when_flag_false` |
-| 10 | `routes.py:1841-1848` | API unsplit payload | `test_wo11377_api_generate_insights_includes_completion_metadata` |
-| 11 | `ai_insights.py:151-228` | `generate_insights` | `test_wo11377_generate_insights_records_stop_reason_max_tokens` |
-| 12 | `ai_insights.py:163-175` | categorize inside generator | `test_wo11377_categorize_conditional_and_150_cap` |
-| 13 | `ai_insights.py:208-211` | narrative exception still success | `test_wo11377_narrative_exception_marks_incomplete` |
-| 14 | `ai_insights.py:305-367` | fallback | `test_wo11377_fallback_narrative_complete_false` |
-| 15 | `utils/insights_display.py:207-233` | session sanitize | `test_wo11377_sanitize_financial_advice_preserves_completion_flags` |
-| 16 | `utils/insights_display.py:260-274` | API sanitize | `test_wo11377_sanitize_api_payload_preserves_completion_flags` |
-| 17 | `templates/financial_insights.html:28-96` | Bank statement card | `test_wo11377_template_bank_statement_section_when_populated` |
-| 18 | `templates/financial_insights.html:105-204` | Four AI sections | `test_wo11377_template_four_ai_section_headings_present` |
-| 19 | `templates/icountant.html:72` | Server render `transaction_info.insights.ai_insights\|safe` | `test_wo11377_icountant_server_safe_field_documented` — **existing** `tests/test_icountant_insights_escaping.py` pins JS `textContent`; #11377 adds template `|safe` awareness only (no false claim of “no safe”) |
-| 20 | `nlp_utils.py:58-89` | `categorize_transaction` | covered by #12 |
+### 8.1 In-scope touch sites (each row → own test)
 
-**Existing insight embedders (regression fences — run, do not borrow assertions):**
+| # | File:line | Role | #11377 test |
+|---|-----------|------|-------------|
+| 1 | `routes.py:1265-1332` | POST `generate_insights` | `test_wo11377_post_session_when_generator_success` |
+| 2 | `routes.py:1329-1330` | `success: False` → flash only | `test_wo11377_post_success_false_no_session_write` |
+| 3 | `routes.py:1334-1337` | POST outer exception | `test_wo11377_post_outer_exception_flash_no_session` |
+| 4 | `routes.py:1238-1258` | GET + sanitize | `test_wo11377_get_incomplete_banner_when_flag_false` |
+| 5 | `routes.py:1240-1252` | GET default session | `test_wo11377_get_default_statement_analysis_none` |
+| 6 | `routes.py:1318` | `_parse_insights` legacy | `test_wo11377_parse_insights_replaced_by_contract_parser` |
+| 7 | `routes.py:1351-1376` | `_extract_risk_factors` | `test_wo11377_legacy_risk_same_line_cancel_documented` |
+| 8 | `routes.py:1372-1373` | `[:200]` fallback | `test_wo11377_legacy_risk_no_first_200_fallback` |
+| 9 | `routes.py:1378-1399` | `_extract_opportunities` | `test_wo11377_legacy_opportunities_prose_only_empty` |
+| 10 | `routes.py:1401-1422` | `_extract_recommendations` | `test_wo11377_legacy_recommendations_keyword_bullets_only` |
+| 11 | `routes.py:1305` | Route `analyze_statement_transactions` | `test_wo11377_statement_analysis_in_session` |
+| 12 | `routes.py:1324-1325` | Cash flow in session | `test_wo11377_cash_flow_riverside_totals_unchanged` |
+| 13 | `routes.py:1424-1429` | `_analyze_cash_flow` dead | `test_wo11377_analyze_cash_flow_no_callers` |
+| 14 | `routes.py:1806-1852` | API generate | `test_wo11377_api_completion_metadata_pass_through` |
+| 15 | `routes.py:1850-1852` | API HTTP 500 | `test_wo11377_api_outer_exception_returns_500` |
+| 16 | `ai_insights.py:151-228` | `generate_insights` | `test_wo11377_generator_stop_reason_max_tokens` |
+| 17 | `ai_insights.py:154` | Generator statement analysis | `test_wo11377_generator_calls_statement_analysis` |
+| 18 | `ai_insights.py:237-303` | `_prepare_transaction_summary` | `test_wo11377_prepare_summary_statement_block_once_in_prompt` |
+| 19 | `ai_insights.py:167` | `description` KeyError risk | `test_wo11377_generator_missing_description_no_keyerror` |
+| 20 | `ai_insights.py:168-175` | Categorize in generator | `test_wo11377_generator_categorize_apierror_fallback` |
+| 21 | `ai_insights.py:204-211` | Narrative errors | `test_wo11377_narrative_apierror_fallback`, `test_wo11377_narrative_generic_exception_incomplete` |
+| 22 | `ai_insights.py:305-367` | Fallback OK | `test_wo11377_fallback_basic_flags` |
+| 23 | `ai_insights.py:368-396` | Fallback `success: False` | `test_wo11377_fallback_success_false_shape` |
+| 24 | `nlp_utils.py:58-89` | `categorize_transaction` | `test_wo11377_nlp_categorize_swallows_exception_returns_service_error` |
+| 25 | `utils/insights_display.py:207-233` | Session sanitize | `test_wo11377_sanitize_session_preserves_metadata` |
+| 26 | `utils/insights_display.py:260-274` | API sanitize | `test_wo11377_sanitize_api_preserves_metadata` |
+| 27 | `templates/financial_insights.html:28-96` | Bank card | `test_wo11377_template_bank_lists_unchanged` |
+| 28 | `templates/financial_insights.html:105-204` | AI sections + badge | `test_wo11377_template_badge_pattern_based_when_incomplete` |
+| 29 | Parser helper (new or `routes`) | Contract parse | §9.1 `test_wo11377_contract_parser_*` |
 
-| Test module | Relevance to #11377 |
-|-------------|---------------------|
-| `tests/test_wo11015_insights_raw_markdown.py` | Plain-text session/API; extractor emphasis tests (`test_extractors_strip_inline_emphasis`) — **pre-fix behaviour** |
-| `tests/test_generate_insights_csrf.py` | `test_generate_insights_form_submits_with_csrf_enforced`, `test_generate_insights_without_token_is_still_refused` |
-| `tests/test_unit_2_3_ai_insights_statement.py` | Statement in session + cash flow status strings |
-| `tests/test_insights_read_the_whole_year.py` | Whole-year data passed to generator |
-| `tests/test_fy_workspace_default.py` | FY-scoped transactions on GET |
-| `tests/test_wo_chairman_stage3.py` | `test_financial_insights_structured_totals_appear_once` |
-| `tests/test_wo11031_ai_insights_figures.py` | Prompt figure semantics |
-| `tests/test_icountant_insights_escaping.py` | JS `textContent` for `data.ai_insights` |
-| `tests/test_icountant_insights_never_spin_forever.py` | Client request count / timeout copy |
-| `tests/test_no_fabricated_confidence.py` | iCountant insights endpoint (separate from page sections) |
+### 8.2 Out of recommended build (ungrouped)
 
-**Status-only (no generation test unless touched):** `errors/routes.py:23`, `maintenance_monitor.py:25` — `FinancialInsightsGenerator()` health.
+| File:line | Disposition | #11377 test |
+|-----------|-------------|-------------|
+| `ai_insights.py:65-141` | No change | `test_wo11377_generate_transaction_insights_out_of_scope_unchanged` |
+| `routes.py:1636-1711` | No change | `test_wo11377_icountant_api_out_of_scope_unchanged` |
+| `templates/icountant.html:72` | No change | `test_wo11377_icountant_template_safe_documented` |
+| `predictive_analysis.py:156` | No touch | `test_wo11377_predictive_embedder_no_touch` |
+| `anomaly_detection.py:181` | No touch | `test_wo11377_anomaly_embedder_no_touch` |
+| `icountant.py:25` | No touch | `test_wo11377_icountant_module_no_touch` |
+| `errors/routes.py:23` | No touch | `test_wo11377_errors_dashboard_no_touch` |
+| `maintenance_monitor.py:25` | No touch | `test_wo11377_maintenance_monitor_no_touch` |
+| `chat/routes.py:16` | Unused import | `test_wo11377_chat_import_unused_no_touch` |
+| `ai_utils.py:508` | No callers | `test_wo11377_ai_utils_advice_unwired` |
 
-**Optional hygiene (out of scope):** `chat/routes.py:16` unused import.
+### 8.3 Existing test embedders (run unchanged)
 
-**Not wired:** `ai_utils.py:508` `generate_financial_advice` — no callers.
+| Test file | Representative test | Action |
+|-----------|----------------------|--------|
+| `tests/test_wo11015_insights_raw_markdown.py` | `test_extractors_strip_inline_emphasis` | Fence only |
+| `tests/test_generate_insights_csrf.py:56-67` | CSRF tests | Fence only |
+| `tests/test_unit_2_3_ai_insights_statement.py:94+` | Session `statement_analysis` | Fence only |
+| `tests/test_insights_read_the_whole_year.py:12+` | Whole FY to generator | Fence only |
+| `tests/test_fy_workspace_default.py` | FY GET scope | Fence only |
+| `tests/test_wo_chairman_stage3.py:343+` | `test_financial_insights_structured_totals_appear_once` | Fence only |
+| `tests/test_wo11031_ai_insights_figures.py` | Prompt figures | Fence only |
+| `tests/test_icountant_insights_escaping.py:21-23` | `textContent` | Fence only |
+| `tests/test_icountant_insights_never_spin_forever.py:40+` | Single fetch | Fence only |
+| `tests/test_no_fabricated_confidence.py:76+` | iCountant API | Fence only |
 
 ---
 
 ## 9. Build-stage tests and mutations (cures blocker 8)
 
-**Fixture:** Riverside-shaped `transaction_data`; synthetic model strings for: same-line heading cancel, prose-only, table, numbered list, malformed headers, cap `stop_reason='max_tokens'`.
+**Fixture:** Riverside-shaped `transaction_data`; mock Anthropic client for `stop_reason`; synthetic contract strings below.
+
+### 9.1 Contract parser (split — not one grouped test)
 
 | Test | Intent |
 |------|--------|
-| `test_wo11377_contract_parser_success_four_sections` | Raw contract string → four session fields + no Key duplication |
-| `test_wo11377_parser_prose_table_numbered_malformed` | Degradation table §3.3 |
-| `test_wo11377_key_insights_never_contains_other_section_bullets` | Key non-duplication |
-| `test_wo11377_same_line_heading_cancellation_unit` | Non-bullet `Risk Factors` line collects nothing |
-| `test_wo11377_completeness_max_tokens` | `narrative_complete is False` |
-| `test_wo11377_completeness_unknown_stop` | `refusal` / null → incomplete |
-| `test_wo11377_completeness_narrative_exception_success_true` | Exception path §4 |
-| `test_wo11377_completeness_fallback_no_client` | Fallback flags |
-| `test_wo11377_old_session_missing_flags_unknown_safe` | Legacy `financial_advice` without keys |
-| `test_wo11377_api_completion_metadata` | API JSON carries flags |
-| `test_wo11377_deterministic_backfill_no_invented_risk` | §5 mapping only |
-| `test_wo11377_figures_statement_R5471_10_R1533_33_R3937_77_six_lines` | Deterministic blocks |
-| `test_wo11377_tb_dr_cr_5471_10_unchanged_after_generate` | **Real** `load_trial_balance` assertion on Riverside-shaped user (pattern from `tests/test_wo11025_account_activity_dr_cr_cure.py`), not import smoke |
-| `test_wo11377_no_journal_mutation` | Generate creates no new `Transaction` rows |
+| `test_wo11377_contract_parser_success_four_sections` | Happy path → four fields |
+| `test_wo11377_contract_parser_prose_only_section` | Prose → single placeholder bullet (§3.2) |
+| `test_wo11377_contract_parser_markdown_table_in_section` | Table → plain lines post-sanitize |
+| `test_wo11377_contract_parser_numbered_list_normalized` | `1.` → bullet bodies |
+| `test_wo11377_contract_parser_malformed_missing_header` | `narrative_parse_warning` set; Key not blob |
+| `test_wo11377_contract_parser_duplicate_header_first_wins` | §3.2 duplicate rule |
+| `test_wo11377_contract_parser_empty_model_string` | §3.3 empty row |
+| `test_wo11377_key_never_full_blob_or_other_section_bullets` | Key isolation |
+
+### 9.2 Completeness and paths (split)
+
+| Test | Intent |
+|------|--------|
+| `test_wo11377_completeness_normal_stop_parse_ok` | `narrative_complete True` only when parse OK |
+| `test_wo11377_completeness_normal_stop_parse_partial` | Normal stop + bad parse → `False` + warning |
+| `test_wo11377_completeness_max_tokens` | `stop_reason max_tokens` |
+| `test_wo11377_completeness_narrative_apierror` | Fallback §4 |
+| `test_wo11377_completeness_narrative_generic_exception_success_true` | §4 `ai_insights.py:208-211` |
+| `test_wo11377_completeness_fallback_no_client` | `analysis_type basic` |
+| `test_wo11377_completeness_fallback_success_false` | `ai_insights.py:368-396` |
+| `test_wo11377_nlp_categorize_swallowed_error` | `nlp_utils.py:87-89` non-fatal |
+| `test_wo11377_post_success_false_no_session` | `routes.py:1329-1330` |
+| `test_wo11377_api_outer_exception_500` | `routes.py:1850-1852` |
+| `test_wo11377_old_session_missing_flags_unknown` | Legacy session safe |
+
+### 9.3 Display, backfill, badge, embedders
+
+| Test | Intent |
+|------|--------|
+| `test_wo11377_basic_fallback_display_key_summary` | Basic blob → Key summary not full text |
+| `test_wo11377_badge_pattern_based_when_incomplete` | §5.2 |
+| `test_wo11377_deterministic_backfill_no_duplicate_unusual_recurring` | §5.1 placeholders |
+| `test_wo11377_deterministic_backfill_no_invented_figures` | Figures match statement only |
+| `test_wo11377_legacy_same_line_heading_cancellation` | Pre-parser scraper behaviour documented |
+| `test_wo11377_figures_statement_R5471_10_R1533_33_R3937_77_six_lines` | Staging specimen numbers |
+| `test_wo11377_tb_dr_cr_5471_10_unchanged_after_generate` | **Real** `load_trial_balance` (pattern `tests/test_wo11025_account_activity_dr_cr_cure.py`) |
+| `test_wo11377_no_journal_mutation` | No new `Transaction` rows after Generate |
+| `test_wo11377_sanitize_session_preserves_metadata` | Flags survive GET |
+| `test_wo11377_api_metadata_pass_through` | API JSON |
 
 **Biting mutations (must fail when reverted):**
 
-1. Restore `insights_text[:200]` in `_extract_risk_factors` (or equivalent after parser).
-2. Drop `narrative_complete` / `stop_reason` propagation.
-3. Key Insights = full raw blob after parse.
-4. Deterministic backfill invents figures or duplicates cash-flow as Risk.
-5. Parse **after** `plain_insights_text` on whole blob.
-6. Treat unknown `stop_reason` as complete.
+1. Restore `insights_text[:200]` risk fallback (or equivalent).
+2. Drop `narrative_complete` / `narrative_stop_reason` / `narrative_parse_warning` propagation.
+3. Key Insights = full raw blob.
+4. Backfill re-lists unusual/recurring or copies cash-flow suggestions.
+5. Parse after whole-blob `plain_insights_text`.
+6. Unknown `stop_reason` or partial parse → `narrative_complete True`.
+7. Present partial parse with normal stop as fully usable (no banner).
 
 ---
 
-## 10. Decisions and process (cures blocker 9)
+## 10. Decisions and process (cures blockers 1–2, 9)
 
 ### 10.1 Chairman decisions (work-order #851)
 
-1. **Option / spend:** A (+§5) vs B vs C token range §6 vs expanded scope — **Chairman rules**; Keith does not approve spend.
-2. **Cap value:** If C: pick within **550–750** prod (reasoned §6) or stay 300/500.
-3. **Duplicate recommendation vs cash-flow suggestions:** Allow §5 duplication with label or suppress.
-4. **`ai_insights.py` scoped re-open (exact):**  
-   - **In:** `FinancialInsightsGenerator.generate_insights`, `_prepare_transaction_summary` (prompt only), narrative `messages.create` handling (`stop_reason`, `narrative_complete`, `narrative_stop_reason`).  
-   - **Out:** `generate_transaction_insights`, `analyze_statement_transactions`, chart/TB, `analyze_processing`, `bulk_suggestions`, `history_matching`, `predictive_features`, `ai_utils` categorisation engine.  
-   - **Re-freeze:** On merge, CLAUDE.md scoped re-open entry + `protected_assets.py --check` (generator not in machine lock; policy freeze only).
-5. **Fresh staging Generate:** Separate Chairman **spend word** after merge; not assumed by this plan.
+1. **Option / scoped frozen re-open / spend:** A (+§5) vs B vs C (§6.3) vs widened scope — **Chairman rules** before any build or frozen-file code.
+2. **Cap value:** If C: pick within **550–750** prod or stay **300/500**.
+3. **Placeholder wording (§5.1):** Accept default cross-link placeholders **or** direct non-duplicative bullets — Chairman only if he rejects defaults.
+4. **`ai_insights.py` scoped re-open (exact file scope):**  
+   - **In:** `FinancialInsightsGenerator.generate_insights` (`ai_insights.py:151-228`); `_prepare_transaction_summary` (`ai_insights.py:237-303`) — prompt/statement wiring only; **`_generate_fallback_insights` (`ai_insights.py:305-396`)** — set `narrative_complete`, `narrative_stop_reason`, `narrative_parse_warning` on **every** return dict (including `success: False` paths); narrative `messages.create` block (`ai_insights.py:190-201`) — read `stop_reason`, structured prompt contract (system + user strings at `ai_insights.py:193-197`).  
+   - **In-file out (unchanged by #11377):** `generate_transaction_insights` (`ai_insights.py:65-141`); class init / `ServiceStatus` / `_log_service_status`; chart/TB imports are call-only via `analyze_statement_transactions` — **do not** edit `services/statement_insights.py` for this work order.  
+   - **Re-freeze:** On merge to `develop`, CLAUDE.md scoped re-open record + `protected_assets.py --check` (policy freeze; file not in machine lock).
+5. **Fresh AI generation spend:** Chairman **separate word** — only for Keith by-use staging retest (§10.3), not for plan approval.
 
 ### 10.2 #11033 coordination
 
 - Page session **drops** `category_suggestion`; generator and **API** still return it (`ai_insights.py:223-227`, `routes.py:1845-1848`).
-- Build must not add a third categorisation strategy; if #11033 removes insights-path categorize, adjust tests #12 accordingly.
+- Build must not add a third categorisation strategy; if #11033 removes insights-path categorize, adjust §9 categorisation tests.
 
-### 10.3 Implementation gates (no shortcut)
+### 10.3 Implementation gates (authoritative — Keith Gate 1 cure)
 
-| Stage | Owner | Deliverable |
-|-------|-------|-------------|
-| **0** | Cursor | This cured plan @ `dc6a851f6c97c5da63c7866b6cd1d59a62b30cb2` |
-| **1** | Keith | Gate 1 — plan approved |
-| **2** | Cursor | Implement on `cursor/wo-11377-…` off approved `develop`; PR → **`develop` only** |
-| **2b** | Ezra | Gate 2 — audit; CI `test` + `migrate-postgres` green |
-| **3** | Keith | **Exact-head merge word** to `develop` |
-| **4** | Ezra | Merge to `develop` |
-| **5** | Chairman | Promotion `develop` → `main` (dual-key, overnight window per CLAUDE.md) only when separately authorized |
-| **6** | Chairman | Live/staging **fresh generation** retest only on separate spend word |
+| Order | Owner | Gate / action |
+|-------|-------|----------------|
+| 1 | Chairman | Rules option, token cap (if any), scoped `ai_insights.py` re-open, and spend posture |
+| 2 | Cursor | Build on branch off **`develop`**; PR → **`develop` only** |
+| 3 | **Keith** | **Gate 1** on build plan + implementation readiness (this document after cure) |
+| 4 | Ezra | **Gate 2** — audit; CI jobs **`test`** + **`migrate-postgres`** green |
+| 5 | Keith | **Exact-head merge word** (40-char commit on PR branch) |
+| 6 | Ezra | Merge to `develop` |
+| 7 | Deploy | **Exact staging deployment** of merged `develop` head (record commit + environment) |
+| 8 | **Keith** | **By-use staging verification** — UI walkthrough; **fresh Generate / API calls only if Chairman issued separate spend word** for that retest |
+| 9 | Promotion | **`develop` → `main` dual-key only:** Ezra **written certification** (Gate 2 evidence + deployment id) **and** Keith **hands-on staging retest** on the deployed head — inside overnight window per CLAUDE.md; **not** Chairman-alone promotion |
 
-Corp controlled workflow (Festus/Festie audits) applies to **implementation** work orders; this plan stage is Keith Gate 1 docs cure only.
+**Explicitly not in this sequence:** fresh generation **after** `main` promotion; Festus/Festie corp Stage 1/2 audits **replace** Keith/Ezra gates for this funnel unless Chairman re-attaches them to Work #11377.
+
+**Plan doc base:** code narrative proven against `develop` tree `bcdc9420` @ `c15dbf09`; branch carries docs-only commits atop gated parent `dc6a851f6c97c5da63c7866b6cd1d59a62b30cb2` (external reports cite current branch `HEAD` after each push).
 
 ---
 
@@ -461,33 +546,33 @@ PR must report: option chosen, files changed, pytest + migrate-postgres evidence
 
 ---
 
-## 14. Docs-cure report (Keith Gate 1 resubmission)
+## 14. Docs-cure report (Keith Gate 1 resubmission — comment 7795059530)
 
 | Item | Value |
 |------|--------|
-| Plan file | `docs/wo-11377-insights-truncation-plan.md` |
+| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit) |
 | Base `develop` (40) | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` |
-| Code tree (40) | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` |
-| Branch `HEAD` (40) | `dc6a851f6c97c5da63c7866b6cd1d59a62b30cb2` |
-| Branch `HEAD^{tree}` (40) | `78ec7ea12401b194cd140fed2c64a3a85ddeb1ae` |
-| One-file diff vs `develop` | Plan markdown only (+/- lines in this file) |
-| CI this stage | **Not run, not claimed** |
-| Recommendation | Option **A** + §5 placeholders; cap raise **Chairman-only** §6 |
+| `develop^{tree}` (40) | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` |
+| Gated code parent on branch (40) | `dc6a851f6c97c5da63c7866b6cd1d59a62b30cb2` |
+| Prior branch tip before this cure (40) | `1885323f30caa82a3ad78c0b058871c696286848` |
+| Branch `HEAD^{tree}` after push | Reported externally at push time |
+| One-file diff vs `develop` | This markdown only |
+| CI | **`test` + `migrate-postgres` not run, not claimed** |
+| Recommendation | Option **A** + §5.1 placeholders + §5.2 badges; cap **Chairman-only** §6.3 |
 
-### Blocker cure index (Keith #851 comment 7794858792)
+### Blocker cure index (Keith #851 comment 7795059530)
 
-| # | Blocker | Plan section |
+| # | Blocker | Cure location |
 |---|---------|----------------|
-| 1 | Extractor same-line cancel; thin Rec without speculative keyword | §2.3 |
-| 2 | Four AI sections + deterministic bank/cash | §1, §8 row 18 |
-| 3 | Parse-before-sanitize contract | §3 |
-| 4 | Completeness on every path | §4 |
-| 5 | Deterministic backfill truth table | §5 |
-| 6 | Calls/output/input; cap range | §6 |
-| 7 | Impact map + icountant `\|safe` + dead `_analyze_cash_flow` | §8 |
-| 8 | Named tests + mutations | §9 |
-| 9 | Decisions, re-freeze names, gates, #11033 session vs API | §10 |
+| 1 | §10.3 process wrong | §10.3 — Keith Gate 1 on build; staging deploy + Keith by-use; dual-key promotion; generation only on Chairman spend word; stale HEAD wording fixed |
+| 2 | Frozen scope omits fallback | §10.1.4 — `_generate_fallback_insights` in; in-file out-list only; prompt at `ai_insights.py:193-197` |
+| 3 | Contract contradictions | §3.2–3.4 — single prose rule; `narrative_parse_warning`; Key `str`; basic/exception paths; duplicate headers |
+| 4 | Completeness paths incomplete | §4 — nlp swallow, KeyError, fallback `success: False`, page/API errors, partial parse vs normal stop |
+| 5 | Call accounting (3× analyze) | §6.1 — 1–2 paid calls; 3× CPU analyze; Option E = 5–6 paid calls |
+| 6 | Backfill/badge undecided | §5.1–5.2 — non-duplicative placeholders; badge rules |
+| 7 | Impact map grouped | §8.1–8.3 — per-line rows; icountant/predictive/anomaly out; embedder tests named |
+| 8 | Tests grouped/short | §9.1–9.3 — split parser/completeness/display tests |
 
-**Residual risks:** Metered token totals unproved without staging replay; semantic quality of structured prompt at 300 tokens remains `?` until Generate retest with spend approval.
+**Residual risks:** Metered token totals unproved without Chairman-authorized staging Generate; structured prompt quality at **300** output tokens remains `?` until by-use retest.
 
-**Status:** **READY** for Keith Gate 1 re-review (plan only; no implementation).
+**Status:** **READY** for Keith Gate 1 re-review (plan-only cure; no implementation).
