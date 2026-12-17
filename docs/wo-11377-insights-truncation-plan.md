@@ -2,23 +2,23 @@
 
 **Funnel:** CNBSSA/work-orders #851  
 **Authority:** Chairman, 16 Dec 2026 — *plan first, recommended*; Keith launch terms — **no higher AI spend and no frozen-file code until the Chairman rules on this cured plan.**  
-**Stage:** PLAN ONLY (docs cure #7 on Keith Gate 1 **NOT A PASS** — comment `7795947984`; no product code in this commit).
+**Stage:** PLAN ONLY (docs cure #8 on Keith Gate 1 **NOT A PASS** — comment `7796155587`; no product code in this commit).
 
-## Launch verification (re-proved, narrow docs cure #7, 17 Dec 2026)
+## Launch verification (re-proved, narrow docs cure #8, 17 Dec 2026)
 
-| Check | Expected (Keith Gate 1 comment `7795947984`) | Actual (this cure) |
+| Check | Expected (Keith Gate 1 comment `7796155587`) | Actual (this cure) |
 |-------|------------------------------------------|-------------------|
 | Repository | `CNBSSA/AnaleeOriginal` | Same |
 | Branch | `wo-11377-insights-truncation-plan` | Same |
-| Gated branch tip before this commit (40) | `3200de707a377ae4c60f0082a2f8e5be03124cd3` | Parent of this docs commit |
-| Gated branch `^{tree}` before this commit (40) | `51a586c2de39a1b19811cf263f377610bb24b8b2` | Parent `^{tree}` match |
+| Gated branch tip before this commit (40) | `5bcb25525b4c263b5bf3d6a7af3d898e0982e2e9` | Parent of this docs commit |
+| Gated branch `^{tree}` before this commit (40) | `ab55722bdc3f1d1f8095f20667be5c9b8e9c1ab9` | Parent `^{tree}` match |
 | Merged `develop` (40) at Keith launch | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` | Fetched `c15dbf09` — tree `bcdc9420decae364c240c6d81eb491e85ac3c8d0` (launch anchor; `origin/develop` may have advanced) |
 | `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` | Match on `c15dbf09^{tree}` |
 | Code identity | Plan narrative targets code tree `bcdc9420` @ Keith launch `develop` | **Re-verified** at cited line refs on that tree — material movement **none**; proceed |
 | `main` (40) | `5038c3cdb4f002d93151ca0d96a99797287b2ce6` | `origin/main` match |
 | Diff in this commit | Docs only | **Only** `docs/wo-11377-insights-truncation-plan.md` |
 
-**CI at pre-cure plan tip `3200de70` (read first-hand, GitHub Actions run `49981023513`):** job `migrate-postgres` — `conclusion: success`; job `test` — `conclusion: success`; pytest log line **`1258 passed, 3 skipped`** (completed run only). Gate 1 / Gate 2 reporters must cite counts from the **completed** run log for the tip under review (§10.3).
+**CI at pre-cure plan tip `5bcb2552` (read first-hand, GitHub Actions run `49982274603`):** job `migrate-postgres` — `conclusion: success`; job `test` — `conclusion: success`; pytest log line **`1258 passed, 3 skipped`** (completed run only). Gate 1 / Gate 2 reporters must cite counts from the **completed** run log for the tip under review (§10.3).
 
 **Implementation note:** Keith launch code anchor remains **`develop` `c15dbf09` / tree `bcdc9420`** (§10.3 step 3). The builder **does not** retarget to a newer `origin/develop` HEAD. If `develop` advances, Keith re-names and re-proofs before implementation launch.
 
@@ -283,23 +283,63 @@ financial_advice = {
 
 ### 3.4.1 Legacy and partial metadata keys (who normalises what)
 
+**Two surfaces — do not conflate:**
+
+| Surface | Carries `success`? | When metadata keys exist | Legacy rows |
+|---------|-------------------|--------------------------|-------------|
+| **Page session** (`session['financial_advice']`, `routes.py:1317-1327`) | **No** — today’s POST dict has no `success` key (merged tree `routes.py:1317-1326`; build keeps that shape). | **Only** after a successful Generate POST once #11377 is built: assemble always writes **`insights_badge`** + **`narrative_complete: bool`** + other §3.4 keys. | Pre-build sessions: both keys absent. Corrupt partial: one key without the other (must not occur from assemble). |
+| **API POST** nested `insights` (`routes.py:1841-1848`) | **Yes** — `success` stays on the generator dict. | **`success: True`:** assemble adds badge + `narrative_complete` + splits (§3.0). **`success: False`:** bare generator error dict — **no** `insights_badge`, **no** `narrative_complete`, **no** split keys (page flash-only analogue). | A nested API body **cannot** be a “legacy metadata” row after build on **`success: True`** — assemble always sets both keys. Legacy API consumers only see missing keys on **`success: False`** or on pre-build deployments. |
+
 | Phase | Owner | Behaviour |
 |-------|-------|-----------|
-| **Assemble after `success: True`** | `assemble_financial_insights_payload` → shared helper | **`narrative_complete` is always `bool`** (`True`/`False`, never `None`). **`insights_badge` is always set** to one of §5.2.1 stored values. |
+| **Assemble after `success: True`** | `assemble_financial_insights_payload` → shared helper | **`narrative_complete` is always `bool`** (`True`/`False`, never `None`). **`insights_badge` is always set** to one of **`ai_generated` \| `ai_incomplete` \| `pattern_based`** (never `legacy_unknown` on POST). |
 | **`success: False`** | Route only (no assemble) | **No** `insights_badge`, **no** `narrative_complete`, **no** split section keys, **no** `narrative_parse_warning` on page session or API `insights` body (§3.0, §4.1). |
-| **GET `/financial-insights`** | `sanitize_financial_advice_for_display` (`utils/insights_display.py:207-233`) | **Only** normaliser for **legacy page sessions** written before #11377. Does **not** re-parse raw model text or re-count `M`. |
+| **GET `/financial-insights`** | `sanitize_financial_advice_for_display` (`utils/insights_display.py:207-233`) | **Only** normaliser for **legacy / corrupt page sessions**. Does **not** re-parse raw model text, re-run assemble, or re-count `M`. **Build extends** this function with the algorithm below **after** plain-text field sanitization. **Does not write `success`** (session never had it). |
 
-**Stored-key matrix (page session / nested API after POST):**
+**`sanitize_financial_advice_for_display` — metadata write-back algorithm (build):**
 
-| `insights_badge` | `narrative_complete` | `success` (context) | Effective display |
-|------------------|----------------------|---------------------|-------------------|
-| present | `True` / `False` | `True` | Use stored `insights_badge`; banners per §5.2.1 table |
-| absent | `None` | `True` (legacy session) | **`legacy_unknown`** — incomplete banner **hidden**; label fallback per §5.2.1 |
-| absent | absent | `True` (legacy) | Same as row above (`narrative_complete` treated as `None`) |
-| absent | `True` / `False` without badge | `True` | **Must not occur** after build on POST; if seen on GET (partial/corrupt row), treat as **`legacy_unknown`** (do not show incomplete banner) |
-| any | any | `False` | Keys **not present** — not applicable |
+Let `B` = `advice.get('insights_badge')` (missing → absent). Let `N` = `advice.get('narrative_complete', _MISSING)` where `_MISSING` means the key is **absent** (distinct from value **`None`**). Allowed stored badges: `ai_generated`, `ai_incomplete`, `pattern_based`, `legacy_unknown`.
 
-**Old sessions (pre-build):** both `insights_badge` and `narrative_complete` absent → **`narrative_complete` unknown (`None`)** → stored/effective badge **`legacy_unknown`** on GET only.
+```text
+if B in {ai_generated, ai_incomplete, pattern_based, legacy_unknown}:
+    cleaned['insights_badge'] = B                    # pass-through unchanged
+    if N is _MISSING or N is None:
+        cleaned['narrative_complete'] = None           # absent or explicit None stays None
+    else:
+        cleaned['narrative_complete'] = bool(N)       # True / False preserved
+elif B is not absent (unrecognised string):
+    cleaned['insights_badge'] = 'legacy_unknown'      # tolerate corrupt value; do not crash GET
+    cleaned['narrative_complete'] = None if (N is _MISSING or N is None) else bool(N)
+else:  # B absent
+    cleaned['insights_badge'] = 'legacy_unknown'        # all absent-badge rows (pre-build or corrupt)
+    cleaned['narrative_complete'] = None if (N is _MISSING or N is None) else bool(N)
+# narrative_stop_reason and narrative_parse_warning: copy through unchanged when present (no rewrite)
+```
+
+**Effective template inputs after sanitize (page GET only):** template reads **`insights_badge`** and optional banners from the **sanitized** dict — never from raw `insights` (not in session). Banner visibility = §5.2.1 display table using **effective** `insights_badge` after the algorithm above.
+
+**Full combinatorial matrix (page session at GET — every `insights_badge` × `narrative_complete` input):**
+
+| Input `insights_badge` | Input `narrative_complete` | After sanitize: `insights_badge` | After sanitize: `narrative_complete` | Key badge label | Incomplete / basic banner |
+|------------------------|--------------------------|-------------------------------------|--------------------------------------|-----------------|----------------------------|
+| absent | absent | `legacy_unknown` | `None` | §5.2.1 `legacy_unknown` row | Hidden |
+| absent | `None` | `legacy_unknown` | `None` | Same | Hidden |
+| absent | `True` | `legacy_unknown` | `True` | Same | Hidden |
+| absent | `False` | `legacy_unknown` | `False` | Same | Hidden |
+| `ai_generated` | `True` | `ai_generated` | `True` | AI-generated | Hidden |
+| `ai_generated` | `False` | `ai_generated` | `False` | AI-generated | Hidden (trust stored badge; assemble must not emit this pair) |
+| `ai_generated` | absent / `None` | `ai_generated` | `None` | AI-generated | Hidden (corrupt partial; trust badge) |
+| `ai_incomplete` | `False` | `ai_incomplete` | `False` | Incomplete AI summary | Incomplete AI banner shown |
+| `ai_incomplete` | `True` | `ai_incomplete` | `True` | Incomplete AI summary | Hidden (corrupt partial; trust badge) |
+| `ai_incomplete` | absent / `None` | `ai_incomplete` | `None` | Incomplete AI summary | Incomplete AI banner shown |
+| `pattern_based` | `False` | `pattern_based` | `False` | Pattern-based summary | Pattern-based banner shown |
+| `pattern_based` | `True` | `pattern_based` | `True` | Pattern-based summary | Hidden (corrupt partial) |
+| `pattern_based` | absent / `None` | `pattern_based` | `None` | Pattern-based summary | Pattern-based banner shown |
+| `legacy_unknown` | `None` | `legacy_unknown` | `None` | §5.2.1 row | Hidden |
+| `legacy_unknown` | `True` / `False` | `legacy_unknown` | preserved bool | §5.2.1 row | Hidden |
+| unrecognised string | any | `legacy_unknown` | per algorithm | §5.2.1 row | Hidden |
+
+**API JSON after POST (no GET sanitize on the same request):** `sanitize_generate_insights_api_payload` **passes through** `insights_badge`, `narrative_complete`, `narrative_stop_reason`, and `narrative_parse_warning` unchanged (metadata not plain-text stripped). **`success: False`** → those keys **absent** on nested `insights`. **`success: True`** after assemble → `insights_badge` + `narrative_complete: bool` always present (no `legacy_unknown` on fresh POST).
 
 ---
 
@@ -311,26 +351,27 @@ financial_advice = {
 
 Legend — **Gen** = keys on object returned by `generate_insights` / `_generate_fallback_insights` before route merge. **Page/API** = after helper + route (`statement_analysis` / `cash_flow_analysis` on session).
 
-| Path | `success` | `analysis_type` | `insights` (raw) | `statement_analysis` on Gen | `category_suggestion` | Build metadata (Gen) | Helper `narrative_complete` | Page banner / badge |
-|------|-----------|-----------------|------------------|-------------------------------|-------------------------|----------------------|----------------------------|---------------------|
-| Narrative OK, normal stop, parse OK | `True` | `ai_powered` | model text | yes (`ai_insights.py:218`) | yes | `stop_reason` set | `True` | AI-generated badge |
-| Narrative OK, normal stop, parse partial | `True` | `ai_powered` | model text | yes | yes | `stop_reason` set | `False` + warning | Incomplete banner; **Incomplete AI summary** badge (§5.2) |
-| `stop_reason == max_tokens` | `True` | `ai_powered` | truncated text | yes | yes | `max_tokens` | `False` | **`ai_incomplete`** — incomplete banner |
-| `refusal`, or `end_turn` + empty `RAW` + `M == 0` (§5.2.1) | `True` | `ai_powered` | text or `''` | yes | yes | as returned | `False` | **`pattern_based`** — *pattern-based* banner (**not** incomplete AI banner) |
-| Other non-`end_turn` stops (`stop_sequence`, `tool_use`, `pause_turn`, …) | `True` | `ai_powered` | text or empty | yes | yes | as returned | `False` | **`ai_incomplete`** — incomplete banner |
-| `end_turn` + parse partial / placeholders (`M >= 0`) | `True` | `ai_powered` | model text | yes | yes | `end_turn` | `False` | **`ai_incomplete`** when not caught by `pattern_based` row above |
-| `narrative_stop_reason: null` (no narrative call) on `ai_powered` placeholder path | `True` | `ai_powered` | placeholder | yes | yes | `null` | `False` | **`pattern_based`** (generic-exception / §5.2.1) |
-| `not self.client` (`ai_insights.py:155-158`) | `True` | `basic` | basic blob | **yes (generator attaches)** | from fallback | `null` | `False` | Pattern-based; §5.1 Key + lists |
-| Categorize `APIError` / `RateLimitError` (`ai_insights.py:168-171`) — **unreachable** with merged-tree `nlp_utils` (§6.1) | `True` | `basic` | basic blob | **no** on Gen | from fallback | `null` | `False` | Pattern-based; page still has route `statement_analysis` in session |
-| Missing `description` `KeyError` (`ai_insights.py:167` → `172-175`) | `True` | `ai_powered` if narrative runs | model or placeholder | yes if narrative return | `Categorization unavailable` | per narrative path | per parse | per §5.2 |
-| `nlp_utils` swallow (`nlp_utils.py:87-89`) | `True` | `ai_powered` | model text | yes | `Service error:…` | per narrative | per parse | non-fatal categorisation |
-| Narrative `anthropic.APIError` → fallback (`204-207`) | `True` | `basic` | basic blob | **no** on Gen | yes | `null` | `False` | Pattern-based |
-| Narrative generic `Exception` (`208-211`) | `True` | **`ai_powered`** (today) | placeholder string | yes (`218`) | yes | **`null`** (build) | **`False`** | **Pattern-based** badge despite `ai_powered` |
-| Critical outer (`230-235`) | `True` | `basic` | basic blob | **added on return** (`234`) | yes | `null` | `False` | Pattern-based |
-| Fallback empty / non-list (`308-324`) | `True` | `basic` | `"No transactions to analyze"` | **no** | yes | `null` | `False` | Pattern-based; route `statement_analysis` may still be empty analysis |
-| Fallback happy (`352-367`) | `True` | `basic` | basic blob | **no** | yes | `null` | `False` | Pattern-based |
-| Fallback invalid format (`368-378`) | **`False`** | `error` | absent | **no** | **no** | `null` on Gen only | **helper not run** — no metadata/splits on API | Flash error; **no session** (`1329-1330`) |
-| Fallback except (`380-396`) | **`False`** | `error` | absent | **no** | yes | `null` on Gen only | **helper not run** — no metadata/splits on API | Flash error; API returns bare `success: False` shape |
+| Path | `success` | `analysis_type` | `insights` (raw) | `statement_analysis` on Gen | `category_suggestion` | Build metadata (Gen) | Helper `narrative_complete` | Stored `insights_badge` | Page banner (after GET sanitize) |
+|------|-----------|-----------------|------------------|-------------------------------|-------------------------|----------------------|----------------------------|-------------------------|--------------------------------|
+| Narrative OK, `end_turn`, parse OK (all four sections model-origin) | `True` | `ai_powered` | model text | yes (`ai_insights.py:218`) | yes | `end_turn` | `True` | `ai_generated` | Hidden |
+| `end_turn`, parse partial / placeholders / missing header (**`M >= 1`** or any §3.3 incomplete parse) | `True` | `ai_powered` | model text | yes | yes | `end_turn` | `False` + warning | `ai_incomplete` | Incomplete AI banner |
+| `end_turn`, parse incomplete with **honest empty sections only (`M == 0`)** and not caught by refusal/empty/`generic-exception` rows below | `True` | `ai_powered` | model text or `''` | yes | yes | `end_turn` | `False` | `ai_incomplete` | Incomplete AI banner |
+| `stop_reason == max_tokens` | `True` | `ai_powered` | truncated text | yes | yes | `max_tokens` | `False` | `ai_incomplete` | Incomplete AI banner |
+| **`narrative_stop_reason == 'refusal'`** and **`M == 0`** | `True` | `ai_powered` | text or `''` | yes | yes | `refusal` | `False` | `pattern_based` | Pattern-based banner (**not** incomplete AI banner) |
+| **`narrative_stop_reason == 'refusal'`** and **`M >= 1`** | `True` | `ai_powered` | text | yes | yes | `refusal` | `False` | `ai_incomplete` | Incomplete AI banner |
+| **`narrative_stop_reason == 'end_turn'`** and **`RAW.strip() == ''`** and **`M == 0`** (not `refusal`) | `True` | `ai_powered` | `''` | yes | yes | `end_turn` | `False` | `pattern_based` | Pattern-based banner (**not** incomplete AI banner) |
+| Other non-`end_turn` stops (`stop_sequence`, `tool_use`, `pause_turn`, …) | `True` | `ai_powered` | text or empty | yes | yes | as returned | `False` | `ai_incomplete` | Incomplete AI banner |
+| **Generic-exception** (`ai_insights.py:208-211`): `success: True`, `analysis_type: 'ai_powered'`, narrative call **attempted** then **`except Exception`** assigns **`RAW = "AI insights currently unavailable. Using basic analysis."`** (exact string at `:211`), **`narrative_stop_reason: null`** (build §10.1.3) | `True` | `ai_powered` | that exact placeholder | yes (`218`) | yes | `null` | `False` | `pattern_based` | Pattern-based banner |
+| `not self.client` (`ai_insights.py:155-158`) | `True` | `basic` | basic blob | **yes (generator attaches)** | from fallback | `null` | `False` | `pattern_based` | Pattern-based; §5.1 Key + lists |
+| Categorize `APIError` / `RateLimitError` (`ai_insights.py:168-171`) — **unreachable** with merged-tree `nlp_utils` (§6.1) | `True` | `basic` | basic blob | **no** on Gen | from fallback | `null` | `False` | `pattern_based` | Pattern-based; page still has route `statement_analysis` in session |
+| Missing `description` `KeyError` (`ai_insights.py:167` → `172-175`) | `True` | `ai_powered` if narrative runs | model or placeholder | yes if narrative return | `Categorization unavailable` | per narrative path | per parse | per §5.2.1 rows above | per stored badge |
+| `nlp_utils` swallow (`nlp_utils.py:87-89`) | `True` | `ai_powered` | model text | yes | `Service error:…` | per narrative | per parse | per §5.2.1 | non-fatal categorisation |
+| Narrative `anthropic.APIError` → fallback (`204-207`) | `True` | `basic` | basic blob | **no** on Gen | yes | `null` | `False` | `pattern_based` | Pattern-based |
+| Critical outer (`230-235`) | `True` | `basic` | basic blob | **added on return** (`234`) | yes | `null` | `False` | `pattern_based` | Pattern-based |
+| Fallback empty / non-list (`308-324`) | `True` | `basic` | `"No transactions to analyze"` | **no** | yes | `null` | `False` | `pattern_based` | Pattern-based; route `statement_analysis` may still be empty analysis |
+| Fallback happy (`352-367`) | `True` | `basic` | basic blob | **no** | yes | `null` | `False` | `pattern_based` | Pattern-based |
+| Fallback invalid format (`368-378`) | **`False`** | `error` | absent | **no** | **no** | `null` on Gen only | **helper not run** — no metadata/splits on API | — | Flash error; **no session** (`1329-1330`) |
+| Fallback except (`380-396`) | **`False`** | `error` | absent | **no** | yes | `null` on Gen only | **helper not run** — no metadata/splits on API | — | Flash error; API returns bare `success: False` shape |
 | `routes.generate_insights` outer `except` (`1334-1337`) | — | — | — | — | — | — | — | Flash error; session unchanged |
 | `routes.generate_insights_api` outer `except` (`1850-1852`) | — | — | — | — | — | — | — | **HTTP 500** `{error}`; no flags |
 | `routes.generate_insights_api` unconfigured (`1814-1816`) | — | — | — | — | — | — | — | **HTTP 400** |
@@ -409,14 +450,15 @@ Internal only (not stored): `RAW = generator_dict['insights']`; `M` = count of *
 
 **Stored values:** `ai_generated` | `ai_incomplete` | `pattern_based` | `legacy_unknown`
 
-**Precedence (first match wins — no overlap between incomplete vs refusal/empty vs generic-exception):**
+**Precedence at assemble (first match wins — matches §4.1 mutually exclusive rows):**
 
 | Order | `insights_badge` | Predicate |
 |-------|------------------|-----------|
-| 1 | `legacy_unknown` | **GET legacy session only:** `narrative_complete is None` (pre-build row — `insights_badge` absent). **Never** emitted by assemble on `success: True` (assemble always sets `narrative_complete: bool` + `insights_badge`). |
-| 2 | `pattern_based` | `analysis_type == 'basic'` **or** (`analysis_type == 'ai_powered'` and `narrative_complete is False` and (**generic-exception:** `RAW.strip() == "AI insights currently unavailable. Using basic analysis."` per `ai_insights.py:211` **or** **refusal/empty-with-call:** (`narrative_stop_reason == 'refusal'` or (`narrative_stop_reason == 'end_turn'` and `RAW.strip() == ''`)) **and** `M == 0`)) |
-| 3 | `ai_generated` | `analysis_type == 'ai_powered'` and `narrative_complete is True` |
-| 4 | `ai_incomplete` | `analysis_type == 'ai_powered'` and `narrative_complete is False` (all remaining cases — includes `max_tokens`, partial parse with `M >= 1`, refusal/empty with `M >= 1`) |
+| 1 | `pattern_based` | `analysis_type == 'basic'` **or** (`analysis_type == 'ai_powered'` and `narrative_complete is False` and (**generic-exception:** `RAW.strip() == "AI insights currently unavailable. Using basic analysis."` per `ai_insights.py:211` **or** **`narrative_stop_reason == 'refusal'` and `M == 0`** **or** **`narrative_stop_reason == 'end_turn'` and `RAW.strip() == ''` and `M == 0`**)) |
+| 2 | `ai_generated` | `analysis_type == 'ai_powered'` and `narrative_complete is True` |
+| 3 | `ai_incomplete` | `analysis_type == 'ai_powered'` and `narrative_complete is False` (all remaining `ai_powered` cases — includes `max_tokens`, partial parse with **`M >= 1`**, **`refusal` with `M >= 1`**, other non-`end_turn` stops) |
+
+**`legacy_unknown` is never assembled on POST** — only applied on **GET** by `sanitize_financial_advice_for_display` when **`insights_badge` is absent** (§3.4.1 algorithm), including pre-build sessions and corrupt rows without a stored badge. That includes **`narrative_complete` absent or `None`** and also **`narrative_complete` `True`/`False` without `insights_badge`** (GET maps all absent-badge inputs to effective `legacy_unknown`).
 
 | `insights_badge` | Key badge label (template) | Incomplete / basic banner |
 |------------------|----------------------------|---------------------------|
@@ -692,11 +734,11 @@ Present the full **§6.2** table: per-call narrative ceilings (today/Option A **
 - Page session **drops** `category_suggestion`; generator and **API** still return it (`ai_insights.py:223-227`, `routes.py:1845-1848`).
 - Build must not add a third categorisation strategy; if #11033 removes insights-path categorize, adjust §9 categorisation tests.
 
-### 10.3 Implementation gates (authoritative — Keith Gate 1 cure #7)
+### 10.3 Implementation gates (authoritative — Keith Gate 1 cure #8)
 
 | Order | Owner | Gate / action |
 |-------|-------|----------------|
-| 1 | **Keith** | **Gate 1 on this cured plan document** (plan-only; comment `7795947984`) — **CI evidence (required):** GitHub Actions on the **plan branch tip under review**; jobs **`test`** and **`migrate-postgres`** each **`conclusion: success`** only when **completed** (never while `status: in_progress`); **pytest passed/failed counts** from the completed `test` job log (same requirement at Ezra Gate 2) |
+| 1 | **Keith** | **Gate 1 on this cured plan document** (plan-only; comment `7796155587`) — **CI evidence (required):** GitHub Actions on the **plan branch tip under review**; jobs **`test`** and **`migrate-postgres`** each **`conclusion: success`** only when **completed** (never while `status: in_progress`); **pytest passed/failed counts** from the completed `test` job log (same requirement at Ezra Gate 2) |
 | 2 | Chairman | Rules option, §10.1.2 / §6.2 token/call ranges, scoped `ai_insights.py` re-open, placeholder copy (§5.1 defaults), spend posture — **before any product code** |
 | 3 | Cursor / builder | **Implementation branch only:** at **implementation start**, `git fetch origin`. **Build base is fixed:** Keith launch **`develop` = `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad`** (tree `bcdc9420decae364c240c6d81eb491e85ac3c8d0`). Branch `cursor/wo-11377-insights-build` from that **exact 40-char HEAD** — **the builder does not substitute a newer `origin/develop` tip**. If `develop` has advanced since Keith named this head, **stop** until Keith re-names the launch `develop` SHA and re-proofs; then branch from **that** Keith-named SHA only. Re-proof **all** plan line refs against `c15dbf09^{tree}` (or Keith’s replacement) before product commits. **`wo-11377-insights-truncation-plan`** stays **docs-only**; product commits on **`cursor/wo-11377-insights-build`**. **Cursor does not open a PR.** |
 | 4 | **Keith** | **Gate 1 on the build** — implementation readiness vs this plan + required CI evidence (step 1) on **build branch tip** |
@@ -740,27 +782,27 @@ PR must report: option chosen, files changed, pytest + migrate-postgres evidence
 
 ---
 
-## 14. Docs-cure submission note (Keith Gate 1 — comment `7795947984`)
+## 14. Docs-cure submission note (Keith Gate 1 — comment `7796155587`)
 
 | Item | In this file? |
 |------|----------------|
-| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit in cure #7 commit) |
-| Branch `HEAD` / `HEAD^{tree}` after cure #7 | **External agent report only** — not recorded here (avoids self-referential HEAD) |
+| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit in cure #8 commit) |
+| Branch `HEAD` / `HEAD^{tree}` after cure #8 | **External agent report only** — not recorded here (avoids self-referential HEAD) |
 | Base `develop` at Keith launch (40) | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` |
 | `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` |
 | `main` (40) | `5038c3cdb4f002d93151ca0d96a99797287b2ce6` |
-| CI at pre-cure tip `3200de70` | Run `49981023513`: `migrate-postgres` **success**; `test` **success**; **`1258 passed, 3 skipped`** |
+| CI at pre-cure tip `5bcb2552` | Run `49982274603`: `migrate-postgres` **success**; `test` **success**; **`1258 passed, 3 skipped`** |
 | Recommendation | Option **A** + §5.1 placeholders + §5.2 stored `insights_badge`; caps **Chairman-only** §6.2 / §10.1.2 |
 
-### Blocker cure index (Keith #851 comment `7795947984`)
+### Blocker cure index (Keith #851 comment `7796155587`)
 
 | # | Blocker | Cure location |
 |---|---------|----------------|
-| 1 | Option E arithmetic wrong in §6.2 | §6.2 Option E rows — explicit **without / with categorise** (4×300 → **1,200 / 1,350** prod; 4×500 → **2,000 / 2,150** dev); Option C bands likewise |
-| 2 | Badge edges contradict (`legacy_unknown`, refusal banner, helper scope) | §3.4.1 legacy matrix; `success: False` omits badge; §4.1 refusal/`pattern_based` vs incomplete rows; §5.2.1 order 1 GET-only legacy; §8.3 helper sets badge |
-| 3 | Impact exactness (test line ranges) | §8.3 exact ends (e.g. `test_icountant_insights_never_spin_forever.py:50-54`); wo11031 split ranges |
-| 4 | Process base — builder must not pick newer develop | §10.3 step 3 fixed `c15dbf09`; Keith re-names if `develop` moves |
+| 1 | Legacy/partial-key matrix incomplete; no sanitize write-back algorithm; page session has no `success` | §3.4.1 two-surface table; page `routes.py:1317-1326` has no `success`; full GET combinatorial matrix; `sanitize_financial_advice_for_display` write-back algorithm; API POST vs GET separation |
+| 2 | §4.1 refusal/empty rows overlap §5.2.1 (`M == 0` vs `M >= 1`) | §4.1 split refusal `M==0` / `M>=1`, `end_turn` empty `M==0`, generic-exception exact predicate; §5.2.1 assemble precedence aligned; stored badge column on §4.1 |
+
+**Prior cures (still accepted, unchanged in substance):** Option E §6.2 arithmetic; §8.3 test line ranges; §10.3 fixed `c15dbf09` build base; `success: False` omits badge/metadata.
 
 **Residual risks:** Metered token totals unproved without Chairman-authorized staging Generate; structured prompt quality at **300** output tokens remains `?` until by-use retest.
 
-**Status:** **READY** for Keith Gate 1 re-review (plan-only cure #7; no implementation).
+**Status:** **READY** for Keith Gate 1 re-review (plan-only cure #8; no implementation).
