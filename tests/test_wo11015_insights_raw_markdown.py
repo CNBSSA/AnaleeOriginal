@@ -604,3 +604,323 @@ def test_accounting_figures_to_cent_and_tb_balance_na():
 def test_s86_interest_lpff_fidelity_na():
     """s86(4) interest to LPFF/Fidelity Fund — N/A by name (display markdown only)."""
     pass
+
+
+# --- Plain-text cure: headings, tables, rules, blockquotes (Riverside TEST specimen) ---
+
+RIVERSIDE_RAW_MARKDOWN = (
+    '# Key Insights\n\n'
+    '## Summary\n\n'
+    '### Spending detail\n\n'
+    '| Category | Amount |\n'
+    '| --- | --- |\n'
+    '| Lease Rental - Premises | R1,111.11 |\n'
+    '| Printing and Stationery | R222.22 |\n'
+    '| General Expenses - Deductible | R200.00 |\n\n'
+    '---\n\n'
+    '> warning about tight liquidity and **R1,533.33** outflow\n\n'
+    'Totals: in **R5,471.10**, out **R1,533.33**, net **R3,937.77** '
+    '(**100%** inflow; **-12.5%** vs prior).\n'
+)
+
+
+def test_reproduction_riverside_specimen_plain_text():
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(RIVERSIDE_RAW_MARKDOWN)
+    assert '**' not in out and '__' not in out
+    assert '# Key' not in out and '### ' not in out
+    assert '|' not in out and '---' not in out
+    assert 'Key Insights' in out and 'Summary' in out and 'Spending detail' in out
+    assert 'Lease Rental - Premises R1,111.11' in out
+    assert 'Printing and Stationery R222.22' in out
+    assert 'General Expenses - Deductible R200.00' in out
+    assert 'warning about tight liquidity' in out
+    for amount in (
+        'R5,471.10', 'R1,533.33', 'R3,937.77', 'R1,111.11', 'R222.22', 'R200.00',
+    ):
+        assert amount in out
+    assert '100%' in out and '-12.5%' in out
+    assert plain_insights_text('narrative pipe a|b intact') == 'narrative pipe a|b intact'
+
+
+@pytest.mark.parametrize(
+    'raw,needle,bad',
+    [
+        ('# One\n', 'One', '# '),
+        ('## Two\n', 'Two', '## '),
+        ('### Three\n', 'Three', '### '),
+        ('#### Four\n', 'Four', '#### '),
+        ('##### Five\n', 'Five', '##### '),
+        ('###### Six\n', 'Six', '###### '),
+        ('## Summary ##\n', 'Summary', '##'),
+        ('  ### Indented heading\n', 'Indented heading', '###'),
+        ('Setext title\n=====\n', 'Setext title', '===='),
+        ('Underline title\n-----\nBody text\n', 'Underline title', '-----'),
+        (
+            '| H1 | H2 |\n| --- | --- |\n| A | R1.00 |\n',
+            'H1 H2',
+            '|',
+        ),
+        (
+            'Cat | Amt\n:- | -:\nRow | R1.00\n',
+            'Cat Amt',
+            ':-',
+        ),
+        (
+            '| a \\| b | c |\n| --- | --- |\n| x | y |\n',
+            'a | b c',
+            '\\|',
+        ),
+        ('---\nbody\n', 'body', '---'),
+        ('- - -\nbody\n', 'body', '- -'),
+        ('* * *\nbody\n', 'body', '* *'),
+        ('> quoted warning\n', 'quoted warning', '> '),
+        ('> > nested quoted\n', 'nested quoted', '> '),
+        ('> ## Heading inside quote\n', 'Heading inside quote', '#'),
+    ],
+    ids=[
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'closing_atx', 'indented_atx', 'setext_eq', 'setext_dash',
+        'table_outer_pipe', 'table_no_outer_pipe', 'table_escaped_pipe',
+        'hr', 'hr_spaced_dash', 'hr_spaced_star',
+        'blockquote', 'blockquote_nested', 'blockquote_heading',
+    ],
+)
+def test_plain_text_markdown_structure_legs(raw, needle, bad):
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(raw)
+    assert needle in out
+    assert bad not in out
+
+
+def test_financial_insights_page_riverside_shape_in_key_insights(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='riv11015@test.com', username='riv11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(key_insights=RIVERSIDE_RAW_MARKDOWN)
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    assert '**' not in key_block and '|' not in key_block and '---' not in key_block
+    assert 'Lease Rental - Premises' in key_block and 'R1,111.11' in key_block
+    assert 'R5,471.10' in key_block and 'R3,937.77' in key_block
+    assert 'warning about tight liquidity' in key_block
+
+
+def test_api_generate_insights_riverside_shape(canary_app):
+    from datetime import datetime
+
+    from models import CompanySettings, Transaction, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username='rivapi11015', email='rivapi11015@test.com',
+            subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(user_id=user.id, company_name='Co', financial_year_end=2))
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=100.0, user_id=user.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'rivapi11015@test.com', 'password': PASSWORD})
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': RIVERSIDE_RAW_MARKDOWN}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    body = resp.get_json()
+    text = body['insights']['insights']
+    assert '**' not in text and '|' not in text
+    assert 'Lease Rental - Premises R1,111.11' in text
+    assert 'R5,471.10' in text
+
+
+def test_mutation_heading_structure_leg_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_plain_atx_heading_text', lambda _line: None)
+    out = display_mod.plain_insights_text('### Heading text\n')
+    with pytest.raises(AssertionError):
+        assert '### ' not in out
+
+
+def test_mutation_table_structure_leg_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_is_md_table_row_line', lambda _line: False)
+    raw = '| A | B |\n| --- | --- |\n| Lease Rental - Premises | R1,111.11 |\n'
+    out = display_mod.plain_insights_text(raw)
+    with pytest.raises(AssertionError):
+        assert '|' not in out
+
+
+def test_mutation_rule_and_blockquote_structure_leg_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_line_is_horizontal_rule', lambda _line: False)
+    monkeypatch.setattr(display_mod, '_peel_blockquote_inner', lambda _line: None)
+    out = display_mod.plain_insights_text('---\n> warning line\n')
+    with pytest.raises(AssertionError):
+        assert '---' not in out and '> ' not in out
+
+
+def test_table_lone_pipe_line_not_a_table_without_separator():
+    """Pinned rule: a single pipe row is not flattened unless a separator row follows."""
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text('| only one cell |\n') == '| only one cell |\n'
+    assert plain_insights_text('orphan | row\nnext narrative\n') == 'orphan | row\nnext narrative\n'
+
+
+# --- Cure 3: consecutive blockquote lines processed as one block (Keith Gate 7793747558) ---
+
+QUOTED_TABLE_GATE_PROBE = '> Month | In\n> --- | ---\n> Nov | R1,000.00'
+QUOTED_SETEXT_GATE_PROBE = '> Summary\n> ==='
+
+QUOTED_TABLE_SESSION_SNIPPET = (
+    'Cash position stable.\n'
+    '> Month | In | Out\n'
+    '> --- | --- | ---\n'
+    '> Nov | R12,345.67 | R1,533.33\n'
+    'Review **lease** costs.\n'
+)
+QUOTED_SETEXT_API_SNIPPET = (
+    '## Period recap\n\n'
+    '> Summary\n'
+    '> ===\n'
+    '> Totals **R3,787.77** net.\n'
+)
+
+
+def test_reproduction_quoted_table_setext_gate_blockers_cure3():
+    """Keith exact-helper probes at e99e117 — raw --- and === must not survive."""
+    from utils.insights_display import plain_insights_text
+
+    table_out = plain_insights_text(QUOTED_TABLE_GATE_PROBE)
+    assert table_out == 'Month In\nNov R1,000.00'
+    assert '---' not in table_out and '|' not in table_out
+    assert 'R1,000.00' in table_out
+
+    setext_out = plain_insights_text(QUOTED_SETEXT_GATE_PROBE)
+    assert setext_out == 'Summary'
+    assert '===' not in setext_out
+
+
+@pytest.mark.parametrize(
+    'raw,expected,forbidden',
+    [
+        (
+            QUOTED_TABLE_GATE_PROBE,
+            'Month In\nNov R1,000.00',
+            ('---', '|'),
+        ),
+        (
+            '> Cat | Amt\n> :- | -:\n> Row | R1.00\n',
+            'Cat Amt\nRow R1.00\n',
+            (':-',),
+        ),
+        (
+            '> | a \\| b | c |\n> | --- | --- |\n> | x | y |\n',
+            'a | b c\nx y\n',
+            ('\\|', '|---'),
+        ),
+        (
+            QUOTED_SETEXT_GATE_PROBE,
+            'Summary',
+            ('===',),
+        ),
+        (
+            '> Underline title\n> -----\n',
+            'Underline title\n',
+            ('-----',),
+        ),
+    ],
+    ids=[
+        'quoted_table_outer_pipes',
+        'quoted_table_short_alignment',
+        'quoted_table_escaped_cell_pipe',
+        'quoted_setext_equals',
+        'quoted_setext_dashes',
+    ],
+)
+def test_quoted_block_markdown_structure_biting_forms(raw, expected, forbidden):
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(raw)
+    assert out == expected
+    for token in forbidden:
+        assert token not in out
+
+
+def test_quoted_blockquote_neighbours_single_line_and_blank_break():
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text('> quoted warning\n') == 'quoted warning\n'
+    assert plain_insights_text('> > nested quoted\n') == 'nested quoted\n'
+    assert plain_insights_text('> ## Heading inside quote\n') == 'Heading inside quote\n'
+    two_blocks = '> first block\n\n> second block\n'
+    out = plain_insights_text(two_blocks)
+    assert 'first block' in out and 'second block' in out
+
+
+def test_financial_insights_session_quoted_table_and_setext_cure3(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='qtcure3@test.com', username='qtcure3')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            key_insights=QUOTED_TABLE_SESSION_SNIPPET,
+            risk_factors=['> Alert\n> ===\n'],
+        )
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    risk_block = html.split('Risk Factors', 1)[1].split('Optimization', 1)[0]
+    assert '---' not in key_block and '|' not in key_block
+    assert 'Month In Out' in key_block and 'Nov R12,345.67' in key_block
+    assert 'R12,345.67' in key_block and 'R1,533.33' in key_block
+    assert 'lease' in key_block.lower() and '**' not in key_block
+    assert '===' not in risk_block
+    assert 'Alert' in risk_block
+
+
+def test_api_generate_insights_quoted_setext_and_table_cure3(canary_app):
+    from datetime import datetime
+
+    from models import Transaction, db
+
+    client, uid, _bank = _login_client(
+        canary_app, email='qtcapi3@test.com', username='qtcapi3')
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {
+            'success': True,
+            'insights': QUOTED_SETEXT_API_SNIPPET + QUOTED_TABLE_GATE_PROBE,
+        }
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    text = resp.get_json()['insights']['insights']
+    assert '===' not in text and '---' not in text and '|' not in text
+    assert 'Summary' in text and 'Period recap' in text
+    assert 'R3,787.77' in text and 'Month In' in text and 'Nov R1,000.00' in text
+    assert '**' not in text
+
+
+def test_parse_insights_quoted_table_embedder_cure3():
+    from routes import _parse_insights
+
+    out = _parse_insights(QUOTED_TABLE_GATE_PROBE)
+    assert out == 'Month In\nNov R1,000.00'
+    assert '---' not in out
