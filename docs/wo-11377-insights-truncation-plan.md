@@ -610,7 +610,7 @@ PR must report: option chosen, files changed, pytest + migrate-postgres evidence
 |------|--------|
 | Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit) |
 | Branch tip before this cure (40) | `4dc89d91d47fee419932e2071f2298317bd2d515` |
-| Branch `HEAD` after this cure (40) | `97bfd570d9cf1a591f2c0993add8f0b95067b301` |
+| Branch `HEAD` after this cure (40) | `83d35290de843553cd760ef4af8f44a3c8e4730f` |
 | Branch `HEAD^{tree}` after this cure (40) | `997370384272522dc6da9fa469d500afd8026c1f` |
 | Base `develop` (40) | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` |
 | `develop^{tree}` (40) | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` |
