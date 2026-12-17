@@ -924,3 +924,195 @@ def test_parse_insights_quoted_table_embedder_cure3():
     out = _parse_insights(QUOTED_TABLE_GATE_PROBE)
     assert out == 'Month In\nNov R1,000.00'
     assert '---' not in out
+
+
+# --- Fenced-code cure (Keith 7803915289 / register r17) ---
+
+RIVERSIDE_MONTHLY_PIPE_LINES = (
+    'Nov In R1,000.00 | Out R200.00 | Net R800.00\n'
+    'Dec In R4,471.10 | Out R1,333.33 | Net R3,137.77'
+)
+
+RIVERSIDE_FENCED_SNIPPET = (
+    'Totals in R5,471.10 out R1,533.33 net R3,937.77\n'
+    '```\n'
+    + RIVERSIDE_MONTHLY_PIPE_LINES + '\n'
+    '```\n'
+)
+
+RIVERSIDE_FENCED_FULL = RIVERSIDE_RAW_MARKDOWN + (
+    '\nMonthly breakdown\n```\n' + RIVERSIDE_MONTHLY_PIPE_LINES + '\n```\n'
+)
+
+
+def test_reproduction_riverside_fenced_monthly_lines_persisted_reload():
+    """Proved 17 Dec 2026: ``` fences around monthly pipe lines survived reload."""
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(RIVERSIDE_FENCED_SNIPPET)
+    assert '```' not in out
+    assert RIVERSIDE_MONTHLY_PIPE_LINES in out
+    assert 'R5,471.10' in out and 'R1,533.33' in out and 'R3,937.77' in out
+    for line in RIVERSIDE_MONTHLY_PIPE_LINES.strip().split('\n'):
+        assert line in out
+
+
+def test_reproduction_riverside_specimen_with_fence_and_table_outside():
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(RIVERSIDE_FENCED_FULL)
+    assert '```' not in out and '**' not in out
+    assert 'Lease Rental - Premises R1,111.11' in out
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out
+    assert 'Dec In R4,471.10 | Out R1,333.33 | Net R3,137.77' in out
+
+
+@pytest.mark.parametrize(
+    'fence_open,close,inner,forbidden',
+    [
+        ('~~~', '~~~', 'tilde fenced\n', '~~~'),
+        ('```python', '```', 'import os\n', '```'),
+        ('`````', '``````', 'longer close\n', '``'),
+        ('  ```', '  ```', 'two-space indent\n', '```'),
+        ('> ```\n> line\n', '> ```', '', '```'),
+    ],
+    ids=['tilde', 'info_string', 'longer_close', 'indented', 'blockquoted'],
+)
+def test_fenced_code_variants_strip_markers_only(fence_open, close, inner, forbidden):
+    from utils.insights_display import plain_insights_text
+
+    if fence_open.startswith('>'):
+        raw = fence_open + inner + close + '\n'
+    else:
+        raw = f'{fence_open}\n{inner}{close}\n'
+    out = plain_insights_text(raw)
+    assert forbidden not in out
+    for needle in inner.strip().split('\n'):
+        if needle:
+            assert needle.strip('> ') in out or needle in out
+
+
+def test_fenced_unclosed_does_not_swallow_following_narrative():
+    from utils.insights_display import plain_insights_text
+
+    raw = '```\ninside line\nAfter fence narrative R3,937.77\n'
+    out = plain_insights_text(raw)
+    assert '```' not in out
+    assert 'inside line' in out
+    assert 'After fence narrative R3,937.77' in out
+
+
+def test_genuine_table_inside_fence_becomes_plain_cells():
+    from utils.insights_display import plain_insights_text
+
+    raw = (
+        '```\n'
+        '| Cat | Amt |\n'
+        '| --- | --- |\n'
+        '| Lease Rental - Premises | R1,111.11 |\n'
+        '```\n'
+    )
+    out = plain_insights_text(raw)
+    assert '|' not in out and '---' not in out
+    assert 'Lease Rental - Premises R1,111.11' in out
+
+
+def test_narrative_pipes_outside_fence_preserved_byte_exact():
+    from utils.insights_display import plain_insights_text
+
+    line1 = 'Nov In R1,000.00 | Out R200.00 | Net R800.00'
+    line2 = 'Dec In R4,471.10 | Out R1,333.33 | Net R3,137.77'
+    raw = f'Header\n{line1}\n{line2}\n'
+    out = plain_insights_text(raw)
+    assert line1 in out and line2 in out
+
+
+def test_financial_insights_session_fenced_monthly_lines(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='fence11015@test.com', username='fence11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(key_insights=RIVERSIDE_FENCED_SNIPPET)
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    assert '```' not in key_block
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in key_block
+    assert 'R3,937.77' in key_block
+
+
+def test_api_generate_insights_fenced_payload(canary_app):
+    from datetime import datetime
+
+    from models import Transaction, db
+
+    client, uid, _bank = _login_client(
+        canary_app, email='fenceapi11015@test.com', username='fenceapi11015')
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': RIVERSIDE_FENCED_SNIPPET}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    text = resp.get_json()['insights']['insights']
+    assert '```' not in text
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in text
+
+
+def test_parse_insights_fenced_embedder():
+    from routes import _parse_insights
+
+    out = _parse_insights(RIVERSIDE_FENCED_SNIPPET)
+    assert '```' not in out
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out
+
+
+def test_mutation_fence_strip_disabled_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_strip_fenced_code_blocks', lambda text: text)
+    out = display_mod.plain_insights_text(RIVERSIDE_FENCED_SNIPPET)
+    with pytest.raises(AssertionError):
+        assert '```' not in out
+
+
+def test_mutation_fence_session_bypass_red(canary_app, monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_strip_fenced_code_blocks', lambda text: text)
+    client, _uid, _bank = _login_client(
+        canary_app, email='mutfence11015@test.com', username='mutfence11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(key_insights=RIVERSIDE_FENCED_SNIPPET)
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    with pytest.raises(AssertionError):
+        assert '```' not in key_block
+
+
+def test_mutation_fence_api_bypass_red(canary_app, monkeypatch):
+    import utils.insights_display as display_mod
+    from datetime import datetime
+    from models import Transaction, db
+
+    monkeypatch.setattr(display_mod, '_strip_fenced_code_blocks', lambda text: text)
+    client, uid, _bank = _login_client(
+        canary_app, email='mutfenceapi@test.com', username='mutfenceapi')
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': RIVERSIDE_FENCED_SNIPPET}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    text = resp.get_json()['insights']['insights']
+    with pytest.raises(AssertionError):
+        assert '```' not in text
