@@ -2,25 +2,25 @@
 
 **Funnel:** CNBSSA/work-orders #851  
 **Authority:** Chairman, 16 Dec 2026 — *plan first, recommended*; Keith launch terms — **no higher AI spend and no frozen-file code until the Chairman rules on this cured plan.**  
-**Stage:** PLAN ONLY (docs cure #6 on Keith Gate 1 **NOT A PASS** — comment `7795779038`; no product code in this commit).
+**Stage:** PLAN ONLY (docs cure #7 on Keith Gate 1 **NOT A PASS** — comment `7795947984`; no product code in this commit).
 
-## Launch verification (re-proved, narrow docs cure #6, 17 Dec 2026)
+## Launch verification (re-proved, narrow docs cure #7, 17 Dec 2026)
 
-| Check | Expected (Keith Gate 1 comment 7795779038) | Actual (this cure) |
+| Check | Expected (Keith Gate 1 comment `7795947984`) | Actual (this cure) |
 |-------|------------------------------------------|-------------------|
 | Repository | `CNBSSA/AnaleeOriginal` | Same |
 | Branch | `wo-11377-insights-truncation-plan` | Same |
-| Gated branch tip before this commit (40) | `95963e89dc70bd55beba7686155491c294679e90` | Parent of this docs commit |
-| Gated branch `^{tree}` before this commit (40) | `72de1b35b544d4d63e5d06392c2ca1360f4c122d` | Parent `^{tree}` match |
-| Merged `develop` (40) at Keith launch | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` | `origin/develop` match at cure time |
-| `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` | `origin/develop^{tree}` match at cure time |
+| Gated branch tip before this commit (40) | `3200de707a377ae4c60f0082a2f8e5be03124cd3` | Parent of this docs commit |
+| Gated branch `^{tree}` before this commit (40) | `51a586c2de39a1b19811cf263f377610bb24b8b2` | Parent `^{tree}` match |
+| Merged `develop` (40) at Keith launch | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` | Fetched `c15dbf09` — tree `bcdc9420decae364c240c6d81eb491e85ac3c8d0` (launch anchor; `origin/develop` may have advanced) |
+| `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` | Match on `c15dbf09^{tree}` |
 | Code identity | Plan narrative targets code tree `bcdc9420` @ Keith launch `develop` | **Re-verified** at cited line refs on that tree — material movement **none**; proceed |
 | `main` (40) | `5038c3cdb4f002d93151ca0d96a99797287b2ce6` | `origin/main` match |
 | Diff in this commit | Docs only | **Only** `docs/wo-11377-insights-truncation-plan.md` |
 
-**CI at pre-cure plan tip `95963e89` (read first-hand, GitHub Actions run `49979702638`):** job `migrate-postgres` — `conclusion: success`; job `test` — was `status: in_progress` when read (Keith Gate 1 cure #6). **No CI-green claim** for that tip until both jobs show `conclusion: success`. This cure does not re-run CI locally; Gate 1 / Gate 2 reporters must read completed run logs for pytest **passed/failed counts** (§10.3).
+**CI at pre-cure plan tip `3200de70` (read first-hand, GitHub Actions run `49981023513`):** job `migrate-postgres` — `conclusion: success`; job `test` — `conclusion: success`; pytest log line **`1258 passed, 3 skipped`** (completed run only). Gate 1 / Gate 2 reporters must cite counts from the **completed** run log for the tip under review (§10.3).
 
-**Implementation note:** Keith launch code anchor remains `develop` `c15dbf09` / tree `bcdc9420` (§10.3 step 3). Re-proof line refs at implementation start per §10.3 — do not treat this plan table as overriding Keith’s named launch head when unchanged.
+**Implementation note:** Keith launch code anchor remains **`develop` `c15dbf09` / tree `bcdc9420`** (§10.3 step 3). The builder **does not** retarget to a newer `origin/develop` HEAD. If `develop` advances, Keith re-names and re-proofs before implementation launch.
 
 ---
 
@@ -273,7 +273,7 @@ financial_advice = {
 - `narrative_complete: bool | None` — `None` = legacy session (unknown); `False` = truncated, refusal, error, fallback, parse-failure, `max_tokens`, placeholders, §5 fill, or partial parse; `True` = normal model stop **and** all four sections have model-origin bullets only (§3.3).
 - `narrative_stop_reason: str | None` — raw Anthropic `stop_reason` when narrative `messages.create` ran; `null` when no narrative call.
 - `narrative_parse_warning: str | None` — short machine-oriented hint when parse partial (e.g. `missing_header:Optimization Opportunities`); `null` when clean parse.
-- `insights_badge: str` — helper-computed badge discriminator (§5.2.1); one of **`ai_generated`**, **`ai_incomplete`**, **`pattern_based`**, **`legacy_unknown`**. **Stored on session and on nested API `insights`** when `success: True`. **`sanitize_financial_advice_for_display`** and API sanitize **preserve** this key (pass-through). **Legacy sessions/API without the key:** treat as **`legacy_unknown`** (same as `narrative_complete is None`).
+- `insights_badge: str` — helper-computed badge discriminator (§5.2.1); one of **`ai_generated`**, **`ai_incomplete`**, **`pattern_based`**, **`legacy_unknown`**. **Stored on session and on nested API `insights`** only when `success: True` after assemble. **Absent on every `success: False` response** (page flash-only / bare generator dict on API — §3.0). **`sanitize_financial_advice_for_display`** (GET) and API sanitize **preserve** the key when present (pass-through); legacy normalisation §3.4.1.
 
 **Does not store** `category_suggestion`, raw wire `insights`, or internal `M` counts in page session (generator returns raw/`category_suggestion` but page POST drops them) — #11033 coordination in §10.
 
@@ -281,7 +281,25 @@ financial_advice = {
 
 **API** (`routes.py:1806-1852`, `/api/generate-insights`): returns generator dict under `insights` (includes `category_suggestion`, raw `insights` string, `statement_analysis` when generator attached it). **`statement_analysis` is not universal on every generator return** — see §4. **Build:** same helper as page adds metadata + split section keys (§3.0); `sanitize_generate_insights_api_payload` (`utils/insights_display.py:260-274`) strips markdown on narrative strings only; metadata keys and section fields are **pass-through** (not stripped).
 
-**Old sessions:** missing new keys → `insights_badge` = **`legacy_unknown`**; `narrative_complete` = **unknown** (`None`) — no “all good” incomplete banner; badge falls back per §5.2.1.
+### 3.4.1 Legacy and partial metadata keys (who normalises what)
+
+| Phase | Owner | Behaviour |
+|-------|-------|-----------|
+| **Assemble after `success: True`** | `assemble_financial_insights_payload` → shared helper | **`narrative_complete` is always `bool`** (`True`/`False`, never `None`). **`insights_badge` is always set** to one of §5.2.1 stored values. |
+| **`success: False`** | Route only (no assemble) | **No** `insights_badge`, **no** `narrative_complete`, **no** split section keys, **no** `narrative_parse_warning` on page session or API `insights` body (§3.0, §4.1). |
+| **GET `/financial-insights`** | `sanitize_financial_advice_for_display` (`utils/insights_display.py:207-233`) | **Only** normaliser for **legacy page sessions** written before #11377. Does **not** re-parse raw model text or re-count `M`. |
+
+**Stored-key matrix (page session / nested API after POST):**
+
+| `insights_badge` | `narrative_complete` | `success` (context) | Effective display |
+|------------------|----------------------|---------------------|-------------------|
+| present | `True` / `False` | `True` | Use stored `insights_badge`; banners per §5.2.1 table |
+| absent | `None` | `True` (legacy session) | **`legacy_unknown`** — incomplete banner **hidden**; label fallback per §5.2.1 |
+| absent | absent | `True` (legacy) | Same as row above (`narrative_complete` treated as `None`) |
+| absent | `True` / `False` without badge | `True` | **Must not occur** after build on POST; if seen on GET (partial/corrupt row), treat as **`legacy_unknown`** (do not show incomplete banner) |
+| any | any | `False` | Keys **not present** — not applicable |
+
+**Old sessions (pre-build):** both `insights_badge` and `narrative_complete` absent → **`narrative_complete` unknown (`None`)** → stored/effective badge **`legacy_unknown`** on GET only.
 
 ---
 
@@ -297,8 +315,11 @@ Legend — **Gen** = keys on object returned by `generate_insights` / `_generate
 |------|-----------|-----------------|------------------|-------------------------------|-------------------------|----------------------|----------------------------|---------------------|
 | Narrative OK, normal stop, parse OK | `True` | `ai_powered` | model text | yes (`ai_insights.py:218`) | yes | `stop_reason` set | `True` | AI-generated badge |
 | Narrative OK, normal stop, parse partial | `True` | `ai_powered` | model text | yes | yes | `stop_reason` set | `False` + warning | Incomplete banner; **Incomplete AI summary** badge (§5.2) |
-| `stop_reason == max_tokens` | `True` | `ai_powered` | truncated text | yes | yes | `max_tokens` | `False` | Incomplete banner |
-| Other stops / null `stop_reason` | `True` | `ai_powered` | text or empty | yes | yes | as returned | `False` | Incomplete banner |
+| `stop_reason == max_tokens` | `True` | `ai_powered` | truncated text | yes | yes | `max_tokens` | `False` | **`ai_incomplete`** — incomplete banner |
+| `refusal`, or `end_turn` + empty `RAW` + `M == 0` (§5.2.1) | `True` | `ai_powered` | text or `''` | yes | yes | as returned | `False` | **`pattern_based`** — *pattern-based* banner (**not** incomplete AI banner) |
+| Other non-`end_turn` stops (`stop_sequence`, `tool_use`, `pause_turn`, …) | `True` | `ai_powered` | text or empty | yes | yes | as returned | `False` | **`ai_incomplete`** — incomplete banner |
+| `end_turn` + parse partial / placeholders (`M >= 0`) | `True` | `ai_powered` | model text | yes | yes | `end_turn` | `False` | **`ai_incomplete`** when not caught by `pattern_based` row above |
+| `narrative_stop_reason: null` (no narrative call) on `ai_powered` placeholder path | `True` | `ai_powered` | placeholder | yes | yes | `null` | `False` | **`pattern_based`** (generic-exception / §5.2.1) |
 | `not self.client` (`ai_insights.py:155-158`) | `True` | `basic` | basic blob | **yes (generator attaches)** | from fallback | `null` | `False` | Pattern-based; §5.1 Key + lists |
 | Categorize `APIError` / `RateLimitError` (`ai_insights.py:168-171`) — **unreachable** with merged-tree `nlp_utils` (§6.1) | `True` | `basic` | basic blob | **no** on Gen | from fallback | `null` | `False` | Pattern-based; page still has route `statement_analysis` in session |
 | Missing `description` `KeyError` (`ai_insights.py:167` → `172-175`) | `True` | `ai_powered` if narrative runs | model or placeholder | yes if narrative return | `Categorization unavailable` | per narrative path | per parse | per §5.2 |
@@ -392,7 +413,7 @@ Internal only (not stored): `RAW = generator_dict['insights']`; `M` = count of *
 
 | Order | `insights_badge` | Predicate |
 |-------|------------------|-----------|
-| 1 | `legacy_unknown` | Input session/API row missing **`insights_badge`** and **`narrative_complete`** (legacy), **or** `narrative_complete is None` after assemble |
+| 1 | `legacy_unknown` | **GET legacy session only:** `narrative_complete is None` (pre-build row — `insights_badge` absent). **Never** emitted by assemble on `success: True` (assemble always sets `narrative_complete: bool` + `insights_badge`). |
 | 2 | `pattern_based` | `analysis_type == 'basic'` **or** (`analysis_type == 'ai_powered'` and `narrative_complete is False` and (**generic-exception:** `RAW.strip() == "AI insights currently unavailable. Using basic analysis."` per `ai_insights.py:211` **or** **refusal/empty-with-call:** (`narrative_stop_reason == 'refusal'` or (`narrative_stop_reason == 'end_turn'` and `RAW.strip() == ''`)) **and** `M == 0`)) |
 | 3 | `ai_generated` | `analysis_type == 'ai_powered'` and `narrative_complete is True` |
 | 4 | `ai_incomplete` | `analysis_type == 'ai_powered'` and `narrative_complete is False` (all remaining cases — includes `max_tokens`, partial parse with `M >= 1`, refusal/empty with `M >= 1`) |
@@ -446,10 +467,10 @@ There is **no** “always 1 narrative” on the no-client path. `/api/generate-i
 |-------------|--------|-----------------------------------|-------------------------------------|---------------------------------------------|-----------------------------------------------|
 | Production | **Today / Option A default** (1 narrative) | **300** | **150** | **300** | **450** (with categorise) / **300** (without categorise) |
 | Production | **Option C** (1 narrative; Chairman picks one value in band) | **550–750** | **150** | same as per-call | **700–900** (with categorise) / **550–750** (without) |
-| Production | **Option E** (4 narratives; per-call cap = Option A **or** Chairman-chosen Option C value) | **300** (Option A) or **550–750** (Option C) | **150** | **1 200** (4×300) or **2 200–3 000** (4×550–750) | **1 350** / **1 500** (4×300+150) or **2 350–3 150** (4×550–750+150) |
+| Production | **Option E** (4 narratives; per-call cap = Option A **or** Chairman-chosen Option C value) | **300** (Option A) or **550–750** (Option C) | **150** | **1 200** (4×300) or **2 200–3 000** (4×550–750) | **1 200** / **1 350** without / with categorise (4×300; +150 when categorise runs) or **2 200–3 000** / **2 350–3 150** without / with (4×550–750; +150 when categorise runs) |
 | Development | **Today / Option A default** (1 narrative) | **500** | **150** | **500** | **650** (with categorise) / **500** (without) |
 | Development | **Option C** (1 narrative) | **700–900** | **150** | same as per-call | **850–1 050** (with categorise) / **700–900** (without) |
-| Development | **Option E** (4 narratives; same per-call as row’s Option A or C column) | **500** (Option A) or **700–900** (Option C) | **150** | **2 000** (4×500) or **2 800–3 600** (4×700–900) | **2 150** / **2 350** (4×500+150) or **2 950–3 750** (4×700–900+150) |
+| Development | **Option E** (4 narratives; same per-call as row’s Option A or C column) | **500** (Option A) or **700–900** (Option C) | **150** | **2 000** (4×500) or **2 800–3 600** (4×700–900) | **2 000** / **2 150** without / with categorise (4×500; +150 when categorise runs) or **2 800–3 600** / **2 950–3 750** without / with (4×700–900; +150 when categorise runs) |
 
 Option E remains **rejected** unless the Chairman explicitly approves **4–5** attempted calls and the duplicated prompt input. Input/prompt tokens are additional and not claimed here.
 
@@ -553,7 +574,7 @@ Primary regression file: `tests/test_wo11377_insights_truncation.py` (new). **#1
 
 **Legacy keyword scrapers:** `_parse_insights`, `_extract_risk_factors`, `_extract_opportunities`, `_extract_recommendations` (`routes.py:1339-1422`) are **removed from the page POST path** when the contract parser lands; they are **not** retained as parallel POST paths. Regression coverage moves to **`tests/test_wo11377_insights_truncation.py`** contract-parser tests (§9.1) and biting mutations (§9.3) — including fixtures that reproduce same-line cancellation and `[:200]` risk duplication **without** calling deleted route functions.
 
-**Generator dicts missing new metadata (fake mocks / legacy):** on `success: True` assemble, helper **copies** `narrative_stop_reason` from `generator_dict` (treat absent as **`null`**); helper **computes only** `narrative_complete` and `narrative_parse_warning` (never overwrites generator stop reason). Old **sessions** without metadata remain `narrative_complete: None` (unknown) on GET.
+**Generator dicts missing new metadata (fake mocks / legacy):** on `success: True` assemble, helper **copies** `narrative_stop_reason` from `generator_dict` (treat absent as **`null`**); helper **computes** `narrative_complete`, `narrative_parse_warning`, and **`insights_badge`** (never overwrites generator `narrative_stop_reason`). Old **sessions** without metadata: GET **`sanitize_financial_advice_for_display`** leaves `narrative_complete` as **`None`** → effective **`legacy_unknown`** (§3.4.1).
 
 **#11015 embedder tests** (`tests/test_wo11015_insights_raw_markdown.py`, verified by repo search):
 
@@ -562,8 +583,8 @@ Primary regression file: `tests/test_wo11377_insights_truncation.py` (new). **#1
 | `127-132` | `test_parse_insights_strips_emphasis` | **Repoint** to `parse_financial_insights_contract` Key output (same plain-text guarantee, no `**`) |
 | `135-152` | `test_extractors_strip_inline_emphasis` | **Repoint** to contract parser list sections (Risk/Opp/Rec bullets) |
 | `426-437` | `test_parse_insights_empty_none_and_genuine_unavailable` | **Repoint** to contract parser empty-input handling |
-| `489-496` | `test_mutation_parse_insights_passthrough_red` | **Replace** with §9.1 mutation on contract parser (no whole-blob Key) |
-| `921-924` | `test_parse_insights_quoted_table_embedder_cure3` | **Repoint** to contract parser table-in-section |
+| `489-498` | `test_mutation_parse_insights_passthrough_red` | **Replace** with §9.1 mutation on contract parser (no whole-blob Key) |
+| `921-926` | `test_parse_insights_quoted_table_embedder_cure3` | **Repoint** to contract parser table-in-section |
 
 **Other embedders (fence — must stay green; no assertion of legacy scrapers):**
 
@@ -572,17 +593,17 @@ Primary regression file: `tests/test_wo11377_insights_truncation.py` (new). **#1
 | `tests/test_generate_insights_csrf.py:56-64` | `test_generate_insights_form_submits_with_csrf_enforced` | POST `/generate-insights` CSRF only |
 | `tests/test_generate_insights_csrf.py:67-70` | `test_generate_insights_without_token_is_still_refused` | Same route |
 | `tests/test_unit_2_3_ai_insights_statement.py:94-143` | `test_generate_insights_stores_statement_analysis_in_session` | Session `statement_analysis` + cash-flow via mocked generator (lines **94-143** at plan tree) |
-| `tests/test_insights_read_the_whole_year.py:12-37` | `test_generate_insights_sends_every_transaction` | Full FY passed to `generate_insights` |
+| `tests/test_insights_read_the_whole_year.py:12-39` | `test_generate_insights_sends_every_transaction` | Full FY passed to `generate_insights` |
 | `tests/test_wo_chairman_stage3.py:330-359` | `test_financial_insights_structured_totals_appear_once` | GET template totals (session injection) |
-| `tests/test_wo11031_ai_insights_figures.py:29-192` | `test_insights_header_income_excludes_uncoded_bank_receipts`, `test_insights_bridge_specimen_r10k_ledger_r25k_money_in`, `test_statement_activity_labels_expense_gross_and_ledger_net`, `test_expense_refund_bank_bucket_label_does_not_claim_uncategorised`, `test_category_breakdown_uses_signed_net_on_income_not_abs`, `test_expenses_header_and_breakdown_net_payment_minus_refund`, `test_income_header_and_breakdown_still_net_receipts_minus_refunds` | `_prepare_transaction_summary` / prompt figures only — **no-touch** in #11377 unless prompt edited |
+| `tests/test_wo11031_ai_insights_figures.py:29-61`, `:64-85`, `:88-109`, `:112-138`, `:141-163`, `:166-189`, `:192-213` | `test_insights_header_income_excludes_uncoded_bank_receipts`, `test_insights_bridge_specimen_r10k_ledger_r25k_money_in`, `test_statement_activity_labels_expense_gross_and_ledger_net`, `test_expense_refund_bank_bucket_label_does_not_claim_uncategorised`, `test_category_breakdown_uses_signed_net_on_income_not_abs`, `test_expenses_header_and_breakdown_net_payment_minus_refund`, `test_income_header_and_breakdown_still_net_receipts_minus_refunds` | `_prepare_transaction_summary` / prompt figures only — **no-touch** in #11377 unless prompt edited |
 | `tests/test_wo11015_insights_raw_markdown.py:259-290` | `test_generate_insights_stores_display_safe_session` | End-to-end POST with fake generator (`MARKDOWN_NARRATIVE` mock, lines **259-290**) |
-| `tests/test_no_fabricated_confidence.py:83-93` | `test_icountant_offers_nothing_rather_than_an_arbitrary_account` | iCountant `/api/icountant/…/insights` — out of #11377 Financial Insights POST scope |
+| `tests/test_no_fabricated_confidence.py:83-92` | `test_icountant_offers_nothing_rather_than_an_arbitrary_account` | iCountant `/api/icountant/…/insights` — out of #11377 Financial Insights POST scope |
 | `tests/test_no_fabricated_confidence.py:95-102` | `test_icountant_never_emits_the_fabricated_half_confidence` | Same iCountant path — out of scope |
 | `tests/test_no_fabricated_confidence.py:105-114` | `test_icountant_still_returns_a_genuine_category_match` | Same iCountant path — out of scope |
-| `tests/test_fy_workspace_default.py:76-92` | `test_financial_insights_loads_transactions_from_default_fy` | FY wiring on GET/POST — **no-touch** scraper removal |
-| `tests/test_icountant_insights_escaping.py:19-33` | `test_the_insight_text_is_not_assigned_to_innerhtml`, `test_the_error_branch_is_text_too`, `test_line_breaks_in_the_text_still_read` | iCountant — out of POST path |
-| `tests/test_icountant_insights_never_spin_forever.py:45-48` | `test_the_insights_request_is_made_once_per_visit` | iCountant timeout — out of Financial Insights POST path |
-| `tests/test_icountant_insights_never_spin_forever.py:50-…` | `test_a_slow_insights_request_gives_up_with_a_plain_message` | Same — out of scope |
+| `tests/test_fy_workspace_default.py:76-89` | `test_financial_insights_loads_transactions_from_default_fy` | FY wiring on GET/POST — **no-touch** scraper removal |
+| `tests/test_icountant_insights_escaping.py:19-24`, `:27-30`, `:33-37` | `test_the_insight_text_is_not_assigned_to_innerhtml`, `test_the_error_branch_is_text_too`, `test_line_breaks_in_the_text_still_read` | iCountant — out of POST path |
+| `tests/test_icountant_insights_never_spin_forever.py:45-47` | `test_the_insights_request_is_made_once_per_visit` | iCountant timeout — out of Financial Insights POST path |
+| `tests/test_icountant_insights_never_spin_forever.py:50-54` | `test_a_slow_insights_request_gives_up_with_a_plain_message` | Same — out of scope |
 
 ---
 
@@ -671,13 +692,13 @@ Present the full **§6.2** table: per-call narrative ceilings (today/Option A **
 - Page session **drops** `category_suggestion`; generator and **API** still return it (`ai_insights.py:223-227`, `routes.py:1845-1848`).
 - Build must not add a third categorisation strategy; if #11033 removes insights-path categorize, adjust §9 categorisation tests.
 
-### 10.3 Implementation gates (authoritative — Keith Gate 1 cure #6)
+### 10.3 Implementation gates (authoritative — Keith Gate 1 cure #7)
 
 | Order | Owner | Gate / action |
 |-------|-------|----------------|
-| 1 | **Keith** | **Gate 1 on this cured plan document** (plan-only; comment `7795779038`) — **CI evidence (required):** GitHub Actions on the **plan branch tip under review**; jobs **`test`** and **`migrate-postgres`** each **`conclusion: success`** only when **completed** (never while `status: in_progress`); **pytest passed/failed counts** from the completed `test` job log (same requirement at Ezra Gate 2) |
+| 1 | **Keith** | **Gate 1 on this cured plan document** (plan-only; comment `7795947984`) — **CI evidence (required):** GitHub Actions on the **plan branch tip under review**; jobs **`test`** and **`migrate-postgres`** each **`conclusion: success`** only when **completed** (never while `status: in_progress`); **pytest passed/failed counts** from the completed `test` job log (same requirement at Ezra Gate 2) |
 | 2 | Chairman | Rules option, §10.1.2 / §6.2 token/call ranges, scoped `ai_insights.py` re-open, placeholder copy (§5.1 defaults), spend posture — **before any product code** |
-| 3 | Cursor / builder | **Implementation branch only:** at **implementation start**, `git fetch origin develop`. **Default build base** = Keith launch **`origin/develop` = `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad`** (tree `bcdc9420decae364c240c6d81eb491e85ac3c8d0`) — branch `cursor/wo-11377-insights-build` from that **exact 40-char HEAD** unless `develop` has advanced; if advanced, branch from the new `origin/develop` HEAD, record both SHAs in the build audit, and re-proof **all** plan line refs against `origin/develop^{tree}` at that moment. **`wo-11377-insights-truncation-plan`** stays **docs-only**; product commits on **`cursor/wo-11377-insights-build`**. **Cursor does not open a PR.** |
+| 3 | Cursor / builder | **Implementation branch only:** at **implementation start**, `git fetch origin`. **Build base is fixed:** Keith launch **`develop` = `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad`** (tree `bcdc9420decae364c240c6d81eb491e85ac3c8d0`). Branch `cursor/wo-11377-insights-build` from that **exact 40-char HEAD** — **the builder does not substitute a newer `origin/develop` tip**. If `develop` has advanced since Keith named this head, **stop** until Keith re-names the launch `develop` SHA and re-proofs; then branch from **that** Keith-named SHA only. Re-proof **all** plan line refs against `c15dbf09^{tree}` (or Keith’s replacement) before product commits. **`wo-11377-insights-truncation-plan`** stays **docs-only**; product commits on **`cursor/wo-11377-insights-build`**. **Cursor does not open a PR.** |
 | 4 | **Keith** | **Gate 1 on the build** — implementation readiness vs this plan + required CI evidence (step 1) on **build branch tip** |
 | 5 | Ezra | **Gate 2** — audit vs plan; **required CI** on **build branch tip** (jobs + pytest counts, same as step 1) |
 | 6 | Keith | **Exact-head merge word** (40-char commit on the audited build branch tip) |
@@ -719,29 +740,27 @@ PR must report: option chosen, files changed, pytest + migrate-postgres evidence
 
 ---
 
-## 14. Docs-cure submission note (Keith Gate 1 — comment 7795779038)
+## 14. Docs-cure submission note (Keith Gate 1 — comment `7795947984`)
 
 | Item | In this file? |
 |------|----------------|
-| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit in cure #6 commit) |
-| Branch `HEAD` / `HEAD^{tree}` after cure #6 | **External agent report only** — not recorded here (avoids self-referential HEAD) |
+| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit in cure #7 commit) |
+| Branch `HEAD` / `HEAD^{tree}` after cure #7 | **External agent report only** — not recorded here (avoids self-referential HEAD) |
 | Base `develop` at Keith launch (40) | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` |
 | `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` |
 | `main` (40) | `5038c3cdb4f002d93151ca0d96a99797287b2ce6` |
-| CI at pre-cure tip `95963e89` | Run `49979702638`: `migrate-postgres` **success**; `test` **in progress** when read — **no green claim** until completed |
+| CI at pre-cure tip `3200de70` | Run `49981023513`: `migrate-postgres` **success**; `test` **success**; **`1258 passed, 3 skipped`** |
 | Recommendation | Option **A** + §5.1 placeholders + §5.2 stored `insights_badge`; caps **Chairman-only** §6.2 / §10.1.2 |
 
-### Blocker cure index (Keith #851 comment 7795779038)
+### Blocker cure index (Keith #851 comment `7795947984`)
 
 | # | Blocker | Cure location |
 |---|---------|----------------|
-| 1 | Badge discriminator not stored; overlap incomplete vs refusal | §3.4 `insights_badge`; §5.2.1 precedence + stored key; §8.1 row 32 |
-| 2 | API `statement_analysis` merge inexact | §3.0 `merged_stmt` + always assign; §4 propagation table |
-| 3 | Table completeness self-contradiction | §3.2 data rows after separator; §9.1 `test_wo11377_contract_parser_table_header_separator_only_not_complete` |
-| 4 | Option E totals inconsistent | §6.2 unified table (narrative + categorise + with/without categorise) |
-| 5 | Impact / §5.1.1 exactness | §5.1.1 drop impossible count row; §8.1 rows 10/29 split; §8.3 named icountant + fabricated-confidence tests |
-| 6 | Process / CI / PR alignment | §10.3 exact `c15dbf09` build base; required CI counts; step 7 vs “explicitly not” |
+| 1 | Option E arithmetic wrong in §6.2 | §6.2 Option E rows — explicit **without / with categorise** (4×300 → **1,200 / 1,350** prod; 4×500 → **2,000 / 2,150** dev); Option C bands likewise |
+| 2 | Badge edges contradict (`legacy_unknown`, refusal banner, helper scope) | §3.4.1 legacy matrix; `success: False` omits badge; §4.1 refusal/`pattern_based` vs incomplete rows; §5.2.1 order 1 GET-only legacy; §8.3 helper sets badge |
+| 3 | Impact exactness (test line ranges) | §8.3 exact ends (e.g. `test_icountant_insights_never_spin_forever.py:50-54`); wo11031 split ranges |
+| 4 | Process base — builder must not pick newer develop | §10.3 step 3 fixed `c15dbf09`; Keith re-names if `develop` moves |
 
 **Residual risks:** Metered token totals unproved without Chairman-authorized staging Generate; structured prompt quality at **300** output tokens remains `?` until by-use retest.
 
-**Status:** **READY** for Keith Gate 1 re-review (plan-only cure #6; no implementation).
+**Status:** **READY** for Keith Gate 1 re-review (plan-only cure #7; no implementation).
