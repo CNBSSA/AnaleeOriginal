@@ -13,13 +13,103 @@ _ITALIC_STAR = re.compile(r'(?<!\*)\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)', re.DOT
 _ITALIC_UNDER = re.compile(
     r'(?<![_a-zA-Z0-9])_(?!_)([^_\n]+?)(?<!_)_(?![_a-zA-Z0-9])', re.DOTALL)
 _LINE_BULLET = re.compile(r'^\s*[-*+]\s+')
+_ATX_HEADING = re.compile(r'^(#{1,6})\s+(.+?)\s*$')
+_BLOCKQUOTE = re.compile(r'^\s*>\s?(.*)$')
+_HR_LINE = re.compile(r'^\s*(\*{3,}|-{3,}|_{3,})\s*$')
+_TABLE_SEPARATOR_CELL = re.compile(r'^:?-{3,}:?$')
+
+
+def _split_md_table_cells(line: str) -> list[str] | None:
+    """Return table cells when line is a strict markdown pipe row (| a | b |)."""
+    stripped = line.strip()
+    if not stripped.startswith('|'):
+        return None
+    cells = [part.strip() for part in stripped.strip('|').split('|')]
+    if len(cells) < 2:
+        return None
+    return cells
+
+
+def _is_md_table_separator_line(line: str) -> bool:
+    cells = _split_md_table_cells(line)
+    if cells is None:
+        return False
+    return all(_TABLE_SEPARATOR_CELL.fullmatch(cell or '---') for cell in cells)
+
+
+def _md_table_row_plain(line: str) -> str | None:
+    """Join table cells with spaces; None for separator rows."""
+    if _is_md_table_separator_line(line):
+        return None
+    cells = _split_md_table_cells(line)
+    if cells is None:
+        return None
+    return ' '.join(cells)
+
+
+def _is_md_table_row_line(line: str) -> bool:
+    return _split_md_table_cells(line) is not None
+
+
+def _line_is_horizontal_rule(line: str) -> bool:
+    return _HR_LINE.match(line) is not None
+
+
+def _plain_atx_heading_text(line: str) -> str | None:
+    heading = _ATX_HEADING.match(line)
+    if heading:
+        return heading.group(2)
+    return None
+
+
+def _plain_blockquote_text(line: str) -> str | None:
+    quote = _BLOCKQUOTE.match(line)
+    if quote:
+        return quote.group(1)
+    return None
+
+
+def _strip_markdown_structure(text: str) -> str:
+    lines = text.split('\n')
+    out_lines: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        if _is_md_table_row_line(line) or (
+            idx + 1 < len(lines)
+            and _is_md_table_row_line(lines[idx])
+            and _is_md_table_separator_line(lines[idx + 1])
+        ):
+            if _is_md_table_row_line(line):
+                while idx < len(lines) and _is_md_table_row_line(lines[idx]):
+                    plain_row = _md_table_row_plain(lines[idx])
+                    if plain_row is not None:
+                        out_lines.append(plain_row)
+                    idx += 1
+                continue
+        if _line_is_horizontal_rule(line):
+            idx += 1
+            continue
+        heading_text = _plain_atx_heading_text(line)
+        if heading_text is not None:
+            out_lines.append(heading_text)
+            idx += 1
+            continue
+        quote_text = _plain_blockquote_text(line)
+        if quote_text is not None:
+            out_lines.append(quote_text)
+            idx += 1
+            continue
+        out_lines.append(line)
+        idx += 1
+    return '\n'.join(out_lines)
 
 
 def plain_insights_text(text: str) -> str:
-    """Strip markdown list bullets and emphasis markers; keep visible text unchanged."""
+    """Strip markdown structure, list bullets, and emphasis; keep visible text unchanged."""
     if not text:
         return text
-    out = text
+    out = _strip_markdown_structure(text)
     for pattern in (_BOLD_STAR, _BOLD_UNDER):
         out = pattern.sub(r'\1', out)
     lines = []

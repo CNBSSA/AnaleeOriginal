@@ -604,3 +604,141 @@ def test_accounting_figures_to_cent_and_tb_balance_na():
 def test_s86_interest_lpff_fidelity_na():
     """s86(4) interest to LPFF/Fidelity Fund — N/A by name (display markdown only)."""
     pass
+
+
+# --- Plain-text cure: headings, tables, rules, blockquotes (Riverside TEST specimen) ---
+
+RIVERSIDE_RAW_MARKDOWN = (
+    '# Key Insights\n\n'
+    '## Summary\n\n'
+    '### Spending detail\n\n'
+    '| Category | Amount |\n'
+    '| --- | --- |\n'
+    '| Lease Rental - Premises | R1,111.11 |\n'
+    '| Printing and Stationery | R222.22 |\n'
+    '| General Expenses - Deductible | R200.00 |\n\n'
+    '---\n\n'
+    '> warning about tight liquidity and **R1,533.33** outflow\n\n'
+    'Totals: in **R5,471.10**, out **R1,533.33**, net **R3,937.77** '
+    '(**100%** inflow; **-12.5%** vs prior).\n'
+)
+
+
+def test_reproduction_riverside_specimen_plain_text():
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(RIVERSIDE_RAW_MARKDOWN)
+    assert '**' not in out and '__' not in out
+    assert '# Key' not in out and '### ' not in out
+    assert '|' not in out and '---' not in out
+    assert 'Key Insights' in out and 'Summary' in out and 'Spending detail' in out
+    assert 'Lease Rental - Premises R1,111.11' in out
+    assert 'Printing and Stationery R222.22' in out
+    assert 'General Expenses - Deductible R200.00' in out
+    assert 'warning about tight liquidity' in out
+    for amount in (
+        'R5,471.10', 'R1,533.33', 'R3,937.77', 'R1,111.11', 'R222.22', 'R200.00',
+    ):
+        assert amount in out
+    assert '100%' in out and '-12.5%' in out
+    assert plain_insights_text('narrative pipe a|b intact') == 'narrative pipe a|b intact'
+
+
+@pytest.mark.parametrize(
+    'raw,needle,bad',
+    [
+        ('# One\n', 'One', '# '),
+        ('## Two\n', 'Two', '## '),
+        ('### Three\n', 'Three', '### '),
+        (
+            '| H1 | H2 |\n| --- | --- |\n| A | R1.00 |\n',
+            'H1 H2',
+            '|',
+        ),
+        ('---\nbody\n', 'body', '---'),
+        ('> quoted warning\n', 'quoted warning', '> '),
+    ],
+    ids=['h1', 'h2', 'h3', 'table', 'hr', 'blockquote'],
+)
+def test_plain_text_markdown_structure_legs(raw, needle, bad):
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(raw)
+    assert needle in out
+    assert bad not in out
+
+
+def test_financial_insights_page_riverside_shape_in_key_insights(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='riv11015@test.com', username='riv11015')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(key_insights=RIVERSIDE_RAW_MARKDOWN)
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    assert '**' not in key_block and '|' not in key_block and '---' not in key_block
+    assert 'Lease Rental - Premises' in key_block and 'R1,111.11' in key_block
+    assert 'R5,471.10' in key_block and 'R3,937.77' in key_block
+    assert 'warning about tight liquidity' in key_block
+
+
+def test_api_generate_insights_riverside_shape(canary_app):
+    from datetime import datetime
+
+    from models import CompanySettings, Transaction, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username='rivapi11015', email='rivapi11015@test.com',
+            subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(user_id=user.id, company_name='Co', financial_year_end=2))
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=100.0, user_id=user.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'rivapi11015@test.com', 'password': PASSWORD})
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': RIVERSIDE_RAW_MARKDOWN}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    body = resp.get_json()
+    text = body['insights']['insights']
+    assert '**' not in text and '|' not in text
+    assert 'Lease Rental - Premises R1,111.11' in text
+    assert 'R5,471.10' in text
+
+
+def test_mutation_heading_structure_leg_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_plain_atx_heading_text', lambda _line: None)
+    out = display_mod.plain_insights_text('### Heading text\n')
+    with pytest.raises(AssertionError):
+        assert '### ' not in out
+
+
+def test_mutation_table_structure_leg_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_is_md_table_row_line', lambda _line: False)
+    raw = '| A | B |\n| --- | --- |\n| Lease Rental - Premises | R1,111.11 |\n'
+    out = display_mod.plain_insights_text(raw)
+    with pytest.raises(AssertionError):
+        assert '|' not in out
+
+
+def test_mutation_rule_and_blockquote_structure_leg_red(monkeypatch):
+    import utils.insights_display as display_mod
+
+    monkeypatch.setattr(display_mod, '_line_is_horizontal_rule', lambda _line: False)
+    monkeypatch.setattr(display_mod, '_plain_blockquote_text', lambda _line: None)
+    out = display_mod.plain_insights_text('---\n> warning line\n')
+    with pytest.raises(AssertionError):
+        assert '---' not in out and '> ' not in out
