@@ -777,3 +777,150 @@ def test_table_lone_pipe_line_not_a_table_without_separator():
 
     assert plain_insights_text('| only one cell |\n') == '| only one cell |\n'
     assert plain_insights_text('orphan | row\nnext narrative\n') == 'orphan | row\nnext narrative\n'
+
+
+# --- Cure 3: consecutive blockquote lines processed as one block (Keith Gate 7793747558) ---
+
+QUOTED_TABLE_GATE_PROBE = '> Month | In\n> --- | ---\n> Nov | R1,000.00'
+QUOTED_SETEXT_GATE_PROBE = '> Summary\n> ==='
+
+QUOTED_TABLE_SESSION_SNIPPET = (
+    'Cash position stable.\n'
+    '> Month | In | Out\n'
+    '> --- | --- | ---\n'
+    '> Nov | R12,345.67 | R1,533.33\n'
+    'Review **lease** costs.\n'
+)
+QUOTED_SETEXT_API_SNIPPET = (
+    '## Period recap\n\n'
+    '> Summary\n'
+    '> ===\n'
+    '> Totals **R3,787.77** net.\n'
+)
+
+
+def test_reproduction_quoted_table_setext_gate_blockers_cure3():
+    """Keith exact-helper probes at e99e117 — raw --- and === must not survive."""
+    from utils.insights_display import plain_insights_text
+
+    table_out = plain_insights_text(QUOTED_TABLE_GATE_PROBE)
+    assert table_out == 'Month In\nNov R1,000.00'
+    assert '---' not in table_out and '|' not in table_out
+    assert 'R1,000.00' in table_out
+
+    setext_out = plain_insights_text(QUOTED_SETEXT_GATE_PROBE)
+    assert setext_out == 'Summary'
+    assert '===' not in setext_out
+
+
+@pytest.mark.parametrize(
+    'raw,expected,forbidden',
+    [
+        (
+            QUOTED_TABLE_GATE_PROBE,
+            'Month In\nNov R1,000.00',
+            ('---', '|'),
+        ),
+        (
+            '> Cat | Amt\n> :- | -:\n> Row | R1.00\n',
+            'Cat Amt\nRow R1.00\n',
+            (':-',),
+        ),
+        (
+            '> | a \\| b | c |\n> | --- | --- |\n> | x | y |\n',
+            'a | b c\nx y\n',
+            ('\\|', '|---'),
+        ),
+        (
+            QUOTED_SETEXT_GATE_PROBE,
+            'Summary',
+            ('===',),
+        ),
+        (
+            '> Underline title\n> -----\n',
+            'Underline title\n',
+            ('-----',),
+        ),
+    ],
+    ids=[
+        'quoted_table_outer_pipes',
+        'quoted_table_short_alignment',
+        'quoted_table_escaped_cell_pipe',
+        'quoted_setext_equals',
+        'quoted_setext_dashes',
+    ],
+)
+def test_quoted_block_markdown_structure_biting_forms(raw, expected, forbidden):
+    from utils.insights_display import plain_insights_text
+
+    out = plain_insights_text(raw)
+    assert out == expected
+    for token in forbidden:
+        assert token not in out
+
+
+def test_quoted_blockquote_neighbours_single_line_and_blank_break():
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text('> quoted warning\n') == 'quoted warning\n'
+    assert plain_insights_text('> > nested quoted\n') == 'nested quoted\n'
+    assert plain_insights_text('> ## Heading inside quote\n') == 'Heading inside quote\n'
+    two_blocks = '> first block\n\n> second block\n'
+    out = plain_insights_text(two_blocks)
+    assert 'first block' in out and 'second block' in out
+
+
+def test_financial_insights_session_quoted_table_and_setext_cure3(canary_app):
+    client, _uid, _bank = _login_client(
+        canary_app, email='qtcure3@test.com', username='qtcure3')
+    with client.session_transaction() as sess:
+        sess['financial_advice'] = _session_advice(
+            key_insights=QUOTED_TABLE_SESSION_SNIPPET,
+            risk_factors=['> Alert\n> ===\n'],
+        )
+
+    html = client.get('/financial-insights').get_data(as_text=True)
+    key_block = html.split('Key Insights', 1)[1].split('Risk Factors', 1)[0]
+    risk_block = html.split('Risk Factors', 1)[1].split('Optimization', 1)[0]
+    assert '---' not in key_block and '|' not in key_block
+    assert 'Month In Out' in key_block and 'Nov R12,345.67' in key_block
+    assert 'R12,345.67' in key_block and 'R1,533.33' in key_block
+    assert 'lease' in key_block.lower() and '**' not in key_block
+    assert '===' not in risk_block
+    assert 'Alert' in risk_block
+
+
+def test_api_generate_insights_quoted_setext_and_table_cure3(canary_app):
+    from datetime import datetime
+
+    from models import Transaction, db
+
+    client, uid, _bank = _login_client(
+        canary_app, email='qtcapi3@test.com', username='qtcapi3')
+    with canary_app.app_context():
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=1.0, user_id=uid))
+        db.session.commit()
+
+    def fake_generate(self, transactions):
+        return {
+            'success': True,
+            'insights': QUOTED_SETEXT_API_SNIPPET + QUOTED_TABLE_GATE_PROBE,
+        }
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/api/generate-insights', json={})
+    text = resp.get_json()['insights']['insights']
+    assert '===' not in text and '---' not in text and '|' not in text
+    assert 'Summary' in text and 'Period recap' in text
+    assert 'R3,787.77' in text and 'Month In' in text and 'Nov R1,000.00' in text
+    assert '**' not in text
+
+
+def test_parse_insights_quoted_table_embedder_cure3():
+    from routes import _parse_insights
+
+    out = _parse_insights(QUOTED_TABLE_GATE_PROBE)
+    assert out == 'Month In\nNov R1,000.00'
+    assert '---' not in out

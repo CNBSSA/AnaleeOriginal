@@ -141,10 +141,14 @@ def _strip_markdown_structure(text: str) -> str:
             continue
         inner = _peel_blockquote_inner(line)
         if inner is not None:
-            cleaned_inner = _strip_markdown_structure(inner)
+            block_inners = [inner]
+            idx += 1
+            while idx < len(lines) and _peel_blockquote_inner(lines[idx]) is not None:
+                block_inners.append(_peel_blockquote_inner(lines[idx]))
+                idx += 1
+            cleaned_inner = _strip_markdown_structure('\n'.join(block_inners))
             if cleaned_inner:
                 out_lines.extend(cleaned_inner.split('\n'))
-            idx += 1
             continue
         heading_text = _plain_atx_heading_text(line)
         if heading_text is not None:
