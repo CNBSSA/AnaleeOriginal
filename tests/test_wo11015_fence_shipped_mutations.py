@@ -54,7 +54,7 @@ def _mutant_no_blockquote_fence_peel(src: str) -> str:
 
 def _mutant_no_indented_fence(src: str) -> str:
     old = "    r'^(?P<indent> {0,3})'\n"
-    new = "    r'^(?P<indent> )'\n"
+    new = "    r'^(?P<indent>)'\n"
     assert old in src
     return src.replace(old, new, 1)
 
@@ -90,7 +90,7 @@ def _mutant_any_character_closes_fence(src: str) -> str:
 
 def _mutant_shorter_marker_closes_fence(src: str) -> str:
     old = "    return char == open_char and length >= open_len and trail == ''\n"
-    new = "    return char == open_char and length <= open_len and trail == ''\n"
+    new = "    return char == open_char and trail == ''  # mutant: no length floor\n"
     assert old in src
     return src.replace(old, new, 1)
 
@@ -169,11 +169,10 @@ def test_shipped_insights_display_mutant_reds_expected_probes(mutant_key: str):
         failures = run_fence_gate_probes(mod.plain_insights_text)
         expected = MUTANT_EXPECTED_RED[mutant_key]
         assert failures, f'{mutant_key}: mutant must RED at least one probe'
-        for probe in expected:
-            assert probe in failures, (
-                f'{mutant_key}: expected probe {probe!r} to fail; '
-                f'failures={list(failures)!r}'
-            )
+        assert set(failures) == set(expected), (
+            f'{mutant_key}: probe RED set mismatch: '
+            f'expected={sorted(expected)!r} got={sorted(failures)!r}'
+        )
 
     shipped_mod = _load_shipped_module()
     assert not run_fence_gate_probes(shipped_mod.plain_insights_text)

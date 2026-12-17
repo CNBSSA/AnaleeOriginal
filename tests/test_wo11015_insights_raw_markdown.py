@@ -928,14 +928,13 @@ def test_parse_insights_quoted_table_embedder_cure3():
 
 # --- Fenced-code cure (Keith 7803915289 / register r17) ---
 #
-# Gate 1 collection arithmetic (Keith #845 / 7804244596): parent at 8224343^ had
-# 67 collected tests; this commit adds 16 (11 new functions + 5 parametrized fence
-# variants) → 83. Mis-stated "prior +12+3" treats parametrized ids as extra
-# functions; reconciled total is 67+16=83 (equivalently 71 pre-review baseline
-# +12 net new if four parametrized legs are folded into their parent functions).
+# Gate 1 collection arithmetic (Keith #845): parent at 8224343^ had 67 collected
+# tests; fence tranche adds 16 (12 functions, one parametrized with 5 ids) → 83,
+# then +14 in this module → 97; shipped mutation module adds 11 → 108 total.
 WO11015_PRE_FENCE_COLLECTED = 67
 WO11015_FENCE_TRANCE_COLLECTED = 16
 WO11015_FENCE_CLOSER_EDGE_COUNT = 3
+WO11015_TABLE_INSIDE_FENCE_PLAIN = 'Cat Amt\nLease Rental - Premises R1,111.11\n'
 
 RIVERSIDE_MONTHLY_PIPE_LINES = (
     'Nov In R1,000.00 | Out R200.00 | Net R800.00\n'
@@ -1022,8 +1021,9 @@ def test_genuine_table_inside_fence_becomes_plain_cells():
         '```\n'
     )
     out = plain_insights_text(raw)
+    assert '```' not in out
     assert '|' not in out and '---' not in out
-    assert 'Lease Rental - Premises R1,111.11' in out
+    assert out == WO11015_TABLE_INSIDE_FENCE_PLAIN
 
 
 def test_narrative_pipes_outside_fence_preserved_byte_exact():
@@ -1122,59 +1122,94 @@ def test_extract_risk_factors_fallback_strips_fenced_narrative():
     from routes import _extract_risk_factors
 
     raw = '```\nNov In R1,000.00 | Out R200.00 | Net R800.00\n```\n'
-    out = _extract_risk_factors(raw)
-    assert len(out) == 1
-    assert '```' not in out[0]
-    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out[0]
+    assert _extract_risk_factors(raw) == [
+        'Nov In R1,000.00 | Out R200.00 | Net R800.00\n',
+    ]
 
 
-def test_plain_insights_list_multiline_fence_extractor_return_path():
-    """routes.py:1371/1397/1420 call plain_insights_list on extracted strings."""
-    from utils.insights_display import plain_insights_list
+def test_extract_risk_factors_fenced_keyword_bullet_exact_list():
+    """routes.py:1351 — keyword on bullet line inside fence markers."""
+    from routes import _extract_risk_factors
 
-    row = 'Detail:\n```\nNov In R1,000.00 | Out R200.00\n```\n'
-    out = plain_insights_list([row])[0]
-    assert '```' not in out
-    assert 'Nov In R1,000.00 | Out R200.00' in out
+    raw = (
+        '```\n'
+        '- Risk: liquidity pressure from Nov In R1,000.00 | Out R200.00 | Net R800.00\n'
+        '```\n'
+    )
+    assert _extract_risk_factors(raw) == [
+        'Risk: liquidity pressure from Nov In R1,000.00 | Out R200.00 | Net R800.00',
+    ]
 
 
-def test_extract_opportunities_improve_bullet_strips_emphasis_not_inline_fence():
-    """Inline triple-backtick on one line is out of scope (not a fence line)."""
+def test_extract_opportunities_fenced_keyword_bullet_exact_list():
+    """routes.py:1378 — Improve keyword on bullet inside fence markers."""
+    from routes import _extract_opportunities
+
+    raw = (
+        '```\n'
+        '- Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n'
+        '```\n'
+    )
+    assert _extract_opportunities(raw) == [
+        'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings',
+    ]
+
+
+def test_extract_recommendations_fenced_keyword_bullet_exact_list():
+    """routes.py:1401 — should keyword on bullet inside fence markers."""
+    from routes import _extract_recommendations
+
+    raw = (
+        '```\n'
+        '- You should review major suppliers quarterly\n'
+        '```\n'
+    )
+    assert _extract_recommendations(raw) == [
+        'You should review major suppliers quarterly',
+    ]
+
+
+def test_extract_opportunities_inline_fence_on_bullet_disclosed_out_of_scope():
+    """Inline triple-backtick on one line is not a fence line (WO-11015 limits)."""
     from routes import _extract_opportunities
 
     raw = '- **Improve** save on ```Nov In R1,000.00 | Out R200.00```\n'
     out = _extract_opportunities(raw)
-    assert out and '**' not in out[0]
-    assert '```Nov In R1,000.00 | Out R200.00```' in out[0]
+    assert out == ['Improve save on ```Nov In R1,000.00 | Out R200.00```']
 
 
-def test_extract_recommendations_should_bullet_strips_emphasis():
-    from routes import _extract_recommendations
+FENCED_EXTRACTOR_GENERATE_NARRATIVE = (
+    'Summary: income R5,321.10, expenses R1,533.33, profit R3,787.77.\n'
+    'Risk and concern\n'
+    '```\n'
+    '- Risk: liquidity pressure on supplier delay\n'
+    '```\n'
+    'Optimization opportunities\n'
+    '```\n'
+    '- Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n'
+    '```\n'
+    'Strategic recommendations\n'
+    '```\n'
+    '- You should review major suppliers quarterly\n'
+    '```\n'
+)
 
-    raw = '- **Recommend** you **should** file suppliers\n'
-    out = _extract_recommendations(raw)
-    assert out and '**' not in out[0]
-    assert 'should' in out[0].lower()
+FENCED_EXTRACTOR_GENERATE_KEY_INSIGHTS = (
+    'Summary: income R5,321.10, expenses R1,533.33, profit R3,787.77.\n'
+    'Risk and concern\n'
+    'Risk: liquidity pressure on supplier delay\n'
+    'Optimization opportunities\n'
+    'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n'
+    'Strategic recommendations\n'
+    'You should review major suppliers quarterly\n'
+)
 
 
-def test_extract_risk_factors_section_bullet_shape_routes_helper():
-    """Triggering shape matches routes.py:1351+ bullet line with Risk keyword on bullet."""
-    from routes import _extract_risk_factors
-
-    risks = _extract_risk_factors('- **Risk**: **Liquidity** pressure\n')
-    assert risks and '**' not in risks[0]
-    assert 'Liquidity' in risks[0]
-
-
-def test_generate_insights_routes_extractors_strip_fenced_narrative(canary_app):
+def test_generate_insights_routes_extractors_fenced_bullets_exact_fields(canary_app):
     from datetime import datetime
 
     from models import CompanySettings, Transaction, User, db
 
-    narrative = (
-        MARKDOWN_NARRATIVE
-        + '\n```\nNov In R1,000.00 | Out R200.00 | Net R800.00\n```\n'
-    )
     with canary_app.app_context():
         user = User(
             username='extfence11015', email='extfence11015@test.com',
@@ -1191,7 +1226,7 @@ def test_generate_insights_routes_extractors_strip_fenced_narrative(canary_app):
     client.post('/auth/login', data={'email': 'extfence11015@test.com', 'password': PASSWORD})
 
     def fake_generate(self, transactions):
-        return {'success': True, 'insights': narrative}
+        return {'success': True, 'insights': FENCED_EXTRACTOR_GENERATE_NARRATIVE}
 
     with mock.patch(
             'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
@@ -1200,33 +1235,62 @@ def test_generate_insights_routes_extractors_strip_fenced_narrative(canary_app):
 
     with client.session_transaction() as sess:
         advice = sess.get('financial_advice') or {}
-    assert '```' not in (advice.get('key_insights') or '')
-    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in (advice.get('key_insights') or '')
-    for field in ('risk_factors', 'optimization_opportunities', 'strategic_recommendations'):
-        for line in advice.get(field) or []:
-            assert '```' not in line
+    assert advice.get('key_insights') == FENCED_EXTRACTOR_GENERATE_KEY_INSIGHTS
+    assert advice.get('risk_factors') == [
+        'Risk: liquidity pressure on supplier delay',
+    ]
+    assert advice.get('optimization_opportunities') == [
+        'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings',
+    ]
+    assert advice.get('strategic_recommendations') == [
+        'You should review major suppliers quarterly',
+    ]
 
 
 def test_impact_map_routes_financial_insights_embedders():
-    """Embedders Keith impact map: session sanitizer + generate-insights extractors."""
+    """Keith #845 impact map — session, generate, parse/extractors, API sanitizer."""
+    import inspect
     from pathlib import Path
 
     import routes
 
     lines = Path('routes.py').read_text(encoding='utf-8').splitlines()
-    assert 'sanitize_financial_advice_for_display' in lines[1237]
-    assert '_parse_insights(insights' in lines[1317]
-    assert 'def _extract_risk_factors' in lines[1350]
-    assert 'def _extract_opportunities' in lines[1377]
-    assert 'def _extract_recommendations' in lines[1400]
-    assert routes._parse_insights.__code__.co_firstlineno == 1339
-    assert routes._extract_risk_factors.__code__.co_firstlineno == 1351
-    assert routes._extract_opportunities.__code__.co_firstlineno == 1378
-    assert routes._extract_recommendations.__code__.co_firstlineno == 1401
+    assert 'from utils.insights_display import sanitize_financial_advice_for_display' in lines[1237]
+    assert 'sanitize_financial_advice_for_display(' in lines[1239]
+    assert "'key_insights': _parse_insights(insights['insights'])" in lines[1317]
+    assert "'risk_factors': _extract_risk_factors(insights['insights'])" in lines[1318]
+    assert (
+        "'optimization_opportunities': _extract_opportunities(insights['insights'])"
+        in lines[1319]
+    )
+    assert (
+        "'strategic_recommendations': _extract_recommendations(insights['insights'])"
+        in lines[1320]
+    )
+    assert 'from utils.insights_display import plain_insights_text' in lines[1340]
+    assert 'return plain_insights_text(insights_text)' in lines[1345]
+    assert 'from utils.insights_display import plain_insights_list, plain_insights_text' in lines[1352]
+    assert 'return plain_insights_list(risk_factors)' in lines[1370]
+    assert 'return [plain_insights_text(insights_text[:200])]' in lines[1372]
+    assert 'from utils.insights_display import plain_insights_list' in lines[1379]
+    assert 'return plain_insights_list(opportunities) if opportunities else []' in lines[1396]
+    assert 'from utils.insights_display import plain_insights_list' in lines[1402]
+    assert (
+        'return plain_insights_list(recommendations) if recommendations else []'
+        in lines[1419]
+    )
+    assert (
+        'from utils.insights_display import sanitize_generate_insights_api_payload'
+        in lines[1842]
+    )
+    assert 'sanitize_generate_insights_api_payload({' in lines[1844]
+    assert 'sanitize_financial_advice_for_display' in inspect.getsource(routes.financial_insights)
+    assert '_extract_risk_factors(insights' in inspect.getsource(routes.generate_insights)
+    assert 'sanitize_generate_insights_api_payload' in inspect.getsource(routes.generate_insights_api)
 
 
 def test_wo11015_fence_collection_arithmetic_reconciled():
-    """71+12=83 (Keith); repo-verified parent + tranche constants sum to 83."""
+    """67+16=83 in this module; +14 → 97 here; +11 mutations → 108 total."""
     assert WO11015_PRE_FENCE_COLLECTED + WO11015_FENCE_TRANCE_COLLECTED == 83
     assert WO11015_FENCE_CLOSER_EDGE_COUNT == 3
 

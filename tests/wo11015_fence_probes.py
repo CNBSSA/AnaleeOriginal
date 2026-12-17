@@ -64,10 +64,15 @@ def run_fence_gate_probes(plain_fn: Callable[[str], str]) -> dict[str, str]:
         '```\n'
     )
     table_out = plain_fn(raw_table)
+    if '```' in table_out:
+        fail('table_inside_fence', 'fence markers survived table path')
     if '|' in table_out or '---' in table_out:
         fail('table_inside_fence', 'table punctuation survived fence path')
-    if 'Lease Rental - Premises R1,111.11' not in table_out:
-        fail('table_inside_fence', 'expected plain table cells missing')
+    if table_out != 'Cat Amt\nLease Rental - Premises R1,111.11\n':
+        fail(
+            'table_inside_fence',
+            f'expected exact plain table output, got {table_out!r}',
+        )
 
     bq_raw = '> ```\n> fenced body R1.00\n> ```\n'
     bq_out = plain_fn(bq_raw)
@@ -113,16 +118,35 @@ def run_fence_gate_probes(plain_fn: Callable[[str], str]) -> dict[str, str]:
 
 
 # Keith Gate 1: which probes must RED per shipped-code mutant (survivors = shorter-closes, any-char).
-MUTANT_EXPECTED_RED: dict[str, tuple[str, ...]] = {
-    'disable_fence_strip': ('riverside_fenced_snippet',),
-    'exact_length_closer_only': ('longer_closer_must_allow_extra_length',),
-    'no_tilde_fences': ('tilde_fence',),
-    'no_blockquote_fence_peel': ('blockquote_fenced_inner',),
-    'no_indented_fence': ('indented_fence',),
-    'unclosed_swallows_narrative': ('unclosed_keeps_following_narrative',),
-    'reject_info_string_fence': ('info_string_opener',),
-    'any_character_closes_fence': ('other_fence_char_not_closer',),
-    'shorter_marker_closes_fence': ('shorter_marker_not_closer',),
+MUTANT_EXPECTED_RED: dict[str, frozenset[str]] = {
+    'disable_fence_strip': frozenset({
+        'blockquote_fenced_inner',
+        'indented_fence',
+        'info_string_opener',
+        'inner_double_backtick_preserved',
+        'inner_triple_backtick_line',
+        'longer_closer_must_allow_extra_length',
+        'other_fence_char_not_closer',
+        'riverside_fenced_snippet',
+        'shorter_marker_not_closer',
+        'table_inside_fence',
+        'tilde_fence',
+        'trailing_text_on_closer_not_closer',
+    }),
+    'exact_length_closer_only': frozenset({'longer_closer_must_allow_extra_length'}),
+    'no_tilde_fences': frozenset({'tilde_fence'}),
+    'no_blockquote_fence_peel': frozenset({'blockquote_fenced_inner'}),
+    'no_indented_fence': frozenset({'indented_fence'}),
+    'unclosed_swallows_narrative': frozenset({
+        'inner_triple_backtick_line',
+        'other_fence_char_not_closer',
+        'shorter_marker_not_closer',
+        'trailing_text_on_closer_not_closer',
+        'unclosed_keeps_following_narrative',
+    }),
+    'reject_info_string_fence': frozenset({'info_string_opener'}),
+    'any_character_closes_fence': frozenset({'other_fence_char_not_closer'}),
+    'shorter_marker_closes_fence': frozenset({'shorter_marker_not_closer'}),
 }
 
 MUTANT_API_PROBE = 'api_sanitizer_skips_fence'
