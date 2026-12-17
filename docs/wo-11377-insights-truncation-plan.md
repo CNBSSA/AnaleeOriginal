@@ -2,16 +2,16 @@
 
 **Funnel:** CNBSSA/work-orders #851  
 **Authority:** Chairman, 16 Dec 2026 — *plan first, recommended*; Keith launch terms — **no higher AI spend and no frozen-file code until the Chairman rules on this cured plan.**  
-**Stage:** PLAN ONLY (docs cure #14 on Keith Gate 1 **NOT A PASS** — comment `7798548984`; no product code in this commit).
+**Stage:** PLAN ONLY (docs cure #15 on Keith Gate 1 **NOT A PASS** — comment `7798866172`; no product code in this commit).
 
-## Launch verification (re-proved, narrow docs cure #14, 17 Dec 2026)
+## Launch verification (re-proved, narrow docs cure #15, 17 Dec 2026)
 
-| Check | Expected (Keith Gate 1 comment `7798548984`) | Actual (this cure) |
+| Check | Expected (Keith Gate 1 comment `7798866172`) | Actual (this cure) |
 |-------|------------------------------------------|-------------------|
 | Repository | `CNBSSA/AnaleeOriginal` | Same |
 | Branch | `wo-11377-insights-truncation-plan` | Same |
-| Gated branch tip before this commit (40) | `29ea6d06d49415ce4457c56e0489911bb986dc81` | Parent of this docs commit (cure 13) |
-| Gated branch `^{tree}` before this commit (40) | `0bbbd859ae5b40c68c552526f6d6b93fdb613d1e` | Parent `^{tree}` match |
+| Gated branch tip before this commit (40) | `d86049a13e18841eb06e0638b064ae6c3c6b5a46` | Parent of this docs commit (cure 14) |
+| Gated branch `^{tree}` before this commit (40) | `aeec47db6f586ffc9475614bbcfc27863325fa0b` | Parent `^{tree}` match |
 | Merged `develop` (40) at Keith launch | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` | Fetched `c15dbf09` — tree `bcdc9420decae364c240c6d81eb491e85ac3c8d0` (launch anchor; `origin/develop` may have advanced) |
 | `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` | Match on `c15dbf09^{tree}` |
 | Code identity | Plan narrative targets code tree `bcdc9420` @ Keith launch `develop` | **Re-verified** at cited line refs on that tree — material movement **none**; proceed |
@@ -465,10 +465,11 @@ Legend — **Gen** = object from `generate_insights` / `_generate_fallback_insig
 | `end_turn` + parse incomplete / partial (`M`, `RAW` per §4.1) | `True` | `ai_powered` | model text | yes | yes | `end_turn` | `False` (+ warning if partial) | `pattern_based` if empty RAW + `M==0`; `ai_incomplete` if non-empty RAW or `M>=1` |
 | Other non-`end_turn` stops | `True` | `ai_powered` | text or empty | yes | yes | as returned | `False` | `ai_incomplete` |
 | Generic-exception (`208-211`) — exact placeholder RAW, **no** narrative stop stored | `True` | `ai_powered` | exact unavailable sentence | yes | yes | **`null`** | `False` | `pattern_based` |
-| Narrative `anthropic.APIError` → `_generate_fallback_insights`, **empty / non-list `transactions`** (`204-207` then `308-324`) — real caller when FY has no rows (`routes.py:1285-1313`, `1824-1841`); `_prepare_transaction_summary([])` @ `239-240`; `latest_transaction` `None` @ `164-177`; narrative `messages.create` still attempted | `True` | `basic` | `"No transactions to analyze"` | **no** | `None` / `0` / `"No transaction to analyze"` | `null` | `False` | `pattern_based` |
-| Narrative `anthropic.APIError` → `_generate_fallback_insights`, **non-empty `transactions`** (`204-207`) | **`True`** (happy `352-366`) **or** **`False`** (except `380-396`) — **not** the empty-list `308-324` row above; with categorize KeyError preamble → **KeyError narrative cross-ref** (two APIError rows only) | **`basic`** or **`error`** | basic blob or **absent** on except | **no** | happy: `category_guess`·`0.5`; except: `None`·`0`·`"Error in fallback analysis: …"` | `null` (build) | happy: `False`; except: assemble **not run** — §3.4.2 | happy: `pattern_based`; except: — |
+| Narrative `anthropic.APIError` → `_generate_fallback_insights`, **empty `list`** `transactions` — `transactions == []` on **`list[dict]` callers** only (`204-207` then `308-324`) — real FY-with-no-rows path (`routes.py:1285-1313`, `1824-1841`); `_prepare_transaction_summary([])` @ `239-240`; `latest_transaction` `None` @ `164-177`; narrative `messages.create` still attempted | `True` | `basic` | `"No transactions to analyze"` | **no** | `None` / `0` / `"No transaction to analyze"` | `null` | `False` | `pattern_based` |
+| Narrative `anthropic.APIError` → `_generate_fallback_insights`, **non-empty `list`** `transactions` — `isinstance(transactions, list)` and `len(transactions) > 0` (`204-207`) | **`True`** (happy `352-366`) **or** **`False`** (except `380-396`) — **not** the empty-`list` or non-`list` APIError rows; with categorize KeyError preamble on **`list[dict]` callers** → **KeyError narrative cross-ref** (two APIError rows only) | **`basic`** or **`error`** | basic blob or **absent** on except | **no** | happy: `category_guess`·`0.5`; except: `None`·`0`·`"Error in fallback analysis: …"` | `null` (build) | happy: `False`; except: assemble **not run** — §3.4.2 | happy: `pattern_based`; except: — |
+| Narrative `anthropic.APIError` → `_generate_fallback_insights`, **`transactions` not a `list`** — e.g. non-empty `tuple` of `dict` (`204-207` then `308-324` via `not isinstance(transactions, list)` @ `308`) — **out of scope** for empty-/non-empty-`list` split above; can follow categorize KeyError when callers pass a non-`list` iterable | `True` | `basic` | `"No transactions to analyze"` | **no** | `None` / `0` / `"No transaction to analyze"` | `null` | `False` | `pattern_based` |
 | Critical outer (`230-235`) | `True` | `basic` | basic blob | yes on return (`234`) | yes | `null` | `False` | `pattern_based` |
-| Fallback empty / non-list (`308-324`) | `True` | `basic` | `"No transactions to analyze"` | **no** | yes | `null` | `False` | `pattern_based` |
+| Fallback empty `list` or non-`list` (`308-324`) — direct `_generate_fallback_insights` entry (e.g. unreachable categorize `168-171`, nested `except` `380-396` re-entry) when `not transactions or not isinstance(transactions, list)`; **not** a duplicate of the three narrative APIError rows | `True` | `basic` | `"No transactions to analyze"` | **no** | yes | `null` | `False` | `pattern_based` |
 | Fallback happy (`352-367`) | `True` | `basic` | basic blob | **no** | yes | `null` | `False` | `pattern_based` |
 | Fallback invalid format (`368-378`) | **`False`** | `error` | absent | **no** | **no** | **`null`** | assemble **not run** — §3.4.2 | — |
 | Fallback except (`380-396`) | **`False`** | `error` | absent | **no** | yes | **`null`** | assemble **not run** — §3.4.2 | — |
@@ -476,7 +477,7 @@ Legend — **Gen** = object from `generate_insights` / `_generate_fallback_insig
 | `routes.generate_insights_api` outer `except` (`1850-1852`) | — | — | — | — | — | — | HTTP 500 | — |
 | `routes.generate_insights_api` unconfigured (`1814-1816`) | — | — | — | — | — | — | HTTP 400 | — |
 
-**Missing `description` / `KeyError` (`167` → `172-175`) — narrative cross-ref (cure #14; full generator shape per exit):** The categorize-phase row above is the **only** fixed preamble. Each narrative exit is a **full** inventory match — map by **first matching** exit from `messages.create` / its handlers. **`category_suggestion`** on the success-return path (`213-228`) uses the KeyError locals (`None` / `0` / `"Categorization unavailable"`). On **`anthropic.APIError` (`204-207`)** with **non-empty** `transactions` the function **`return`s `_generate_fallback_insights(transactions, error=…)`** — **not** the `218` success dict — so **`statement_analysis` is never attached** on that exit and KeyError locals are **discarded**; the return is **either** fallback happy **`352-366`** **or** fallback except **`380-396`** (two rows below) — **not** empty-list **`308-324`** (see dedicated inventory row above; that path requires `transactions` empty and is **out of scope** for this cross-ref). **`_generate_fallback_insights` empty/non-list (`308-324`) and invalid-format (`368-378`) are unreachable** on this KeyError path: after categorize KeyError, `latest_transaction` was truthy (`165`) so `transactions` is a **non-empty** `list` and `transactions[0]` is a **`dict`** — the `308` guard is false and the `327` branch is taken. Inner except (`380-396`) remains reachable when fallback arithmetic raises — e.g. a **non-latest** row with a **numeric-string** `amount` (survives `float(t['amount'])` at `_prepare_transaction_summary` `265`, which runs for **every** row before narrative fallback); then `t.get('amount', 0) > 0` at `331` raises **`TypeError`** (`str` vs `int`). A non-latest **non-numeric** `amount` is **not** a reachable specimen: it fails at `265` before fallback. Outcome rows for fallback except are unchanged.
+**Missing `description` / `KeyError` (`167` → `172-175`) — narrative cross-ref (cure #15; **`list[dict]` callers only** — full generator shape per exit):** The categorize-phase row above is the **only** fixed preamble. Each narrative exit is a **full** inventory match — map by **first matching** exit from `messages.create` / its handlers. **`category_suggestion`** on the success-return path (`213-228`) uses the KeyError locals (`None` / `0` / `"Categorization unavailable"`). On **`anthropic.APIError` (`204-207`)** with **non-empty `list`** `transactions` the function **`return`s `_generate_fallback_insights(transactions, error=…)`** — **not** the `218` success dict — so **`statement_analysis` is never attached** on that exit and KeyError locals are **discarded**; the return is **either** fallback happy **`352-366`** **or** fallback except **`380-396`** (two rows below) — **not** empty-`list` **`308-324`** (inventory row **Narrative APIError + empty `list`**) and **not** **`308-324` via non-`list`** (inventory row **Narrative APIError + not a `list`** — e.g. non-empty `tuple` with missing `description` on `transactions[0]`). **`_generate_fallback_insights` invalid-format (`368-378`) is unreachable** on this KeyError path when `transactions` is a **non-empty `list`**: after categorize KeyError, `latest_transaction` was truthy (`165`) so `transactions[0]` is a **`dict`** — empty-`list` `308` is false and the `327` branch is taken. Inner except (`380-396`) remains reachable when fallback arithmetic raises — e.g. a **non-latest** row with a **numeric-string** `amount` (survives `float(t['amount'])` at `_prepare_transaction_summary` `265`, which runs for **every** row before narrative fallback); then `t.get('amount', 0) > 0` at `331` raises **`TypeError`** (`str` vs `int`). A non-latest **non-numeric** `amount` is **not** a reachable specimen: it fails at `265` before fallback. Outcome rows for fallback except are unchanged. **Non-`list` iterables are out of this table** — map `APIError` on those shapes to **Narrative APIError + not a `list`** → `308-324`.
 
 | Narrative exit (code) | §4.1.2 inventory row name | `success` | `analysis_type` | `insights` (Gen) | `statement_analysis` on Gen | `category_suggestion` on Gen | Gen `narrative_stop_reason` (build) | Assemble `narrative_complete` | `insights_badge` |
 |-----------------------|---------------------------|-----------|-----------------|------------------|----------------------------|------------------------------|-------------------------------------|-------------------------------|------------------|
@@ -947,27 +948,35 @@ PR must report: option chosen, files changed, pytest + migrate-postgres evidence
 
 ---
 
-## 14. Docs-cure submission note (Keith Gate 1 — comment `7798548984`)
+## 14. Docs-cure submission note (Keith Gate 1 — comment `7798866172`)
 
 | Item | In this file? |
 |------|----------------|
-| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit in cure #14 commit) |
-| Branch `HEAD` / `HEAD^{tree}` after cure #14 | **Reported by builder in commit message / PR body — not self-recorded here** |
+| Plan file | `docs/wo-11377-insights-truncation-plan.md` (sole edit in cure #15 commit) |
+| Branch `HEAD` / `HEAD^{tree}` after cure #15 | **Reported by builder in commit message / PR body — not self-recorded here** |
 | Parent cure #12 tip (40) | `2d5c686a79e9b98f451a87e08c5ad29ea0bfe4af` / tree `aa77974a3212039301a0ecdd5887df62e4aa2da4` |
 | Parent cure #11 tip (40) | `04deeb747c5aab4464954213e49be8f7318dbdae` / tree `8c25718083ed467bbe9d333773e64e543e420008` |
 | Parent cure #10 tip (40) | `ab2f7f0da2acc4a9665e71d027411655689f0cbb` / tree `b65f795e89bc5584ada1498db8ed03bbc2032acd` |
 | Base `develop` at Keith launch (40) | `c15dbf09c9d97d4c7f810c39a4796ea6ab45e4ad` |
 | `develop^{tree}` at Keith launch | `bcdc9420decae364c240c6d81eb491e85ac3c8d0` |
 | `main` (40) | `5038c3cdb4f002d93151ca0d96a99797287b2ce6` |
+| CI at parent cure #14 tip `d86049a1` | Run `50000849799`: `migrate-postgres` **success**; `test` **success** (Keith first-hand; pytest counts not claimed) |
 | CI at parent cure #13 tip `29ea6d06` | Run `49999535013`: `migrate-postgres` **success**; `test` **success** (Keith first-hand; pytest counts not claimed) |
 | CI at parent cure #12 tip `2d5c686a` | Run `49996281349`: `migrate-postgres` **success**; `test` **success** (Keith first-hand; pytest counts not claimed) |
 | Recommendation | Option **A** + §5.1 placeholders + §5.2 stored `insights_badge`; caps **Chairman-only** §6.2 / §10.1.2 |
 
-### Blocker cure index (Keith #851 comment `7798548984` — cure #14)
+### Blocker cure index (Keith #851 comment `7798866172` — cure #15)
+
+| # | Blocker (Keith cure #14) | Cure location |
+|---|---------|----------------|
+| 1 | §4.1.2 **Narrative `anthropic.APIError`** split not mutually exclusive: **empty / non-list** row vs **non-empty** row both match a non-empty non-`list` (e.g. `tuple`) → `308-324`; KeyError cross-ref wrongly tied `308-324` to empty-only and inferred non-empty **`list`** from truthy `latest_transaction` | **§4.1.2** — **three** mutually exclusive narrative APIError rows: **empty `list`** → `308-324`; **non-empty `list`** → happy/except; **not a `list`** → `308-324`; KeyError cross-ref scoped to **`list[dict]` callers** with non-`list` mapped to the third row; generic **Fallback empty `list` or non-`list`** row kept for direct fallback entry |
+| 2 | Cure #14 index row 1 wording still says **empty / non-list** (accepted substance preserved; scope label wrong) | **§14** cure #14 index retained as history; cure #15 supersedes the APIError **list** split wording only |
+
+### Blocker cure index (Keith #851 comment `7798548984` — cure #14, accepted except scope labels superseded by cure #15 row 1)
 
 | # | Blocker (Keith cure #13) | Cure location |
 |---|---------|----------------|
-| 1 | General §4.1.2 **Narrative `anthropic.APIError`** row wrongly implied **only** fallback happy/except (KeyError cross-ref shape) and omitted **empty-list** `308-324` after APIError on real FY-with-no-rows callers | **§4.1.2** — split **two** inventory rows: **empty / non-list** → `308-324` (`success: True`, `basic`, `"No transactions to analyze"`, no `statement_analysis`, `category_suggestion` `None`/`0`/`"No transaction to analyze"`, build stop `null`, assemble `False`, `pattern_based`); **non-empty** → happy `352-366` or except `380-396`; KeyError cross-ref stays **happy/except only** (non-empty preamble) |
+| 1 | General §4.1.2 **Narrative `anthropic.APIError`** row wrongly implied **only** fallback happy/except (KeyError cross-ref shape) and omitted **empty-list** `308-324` after APIError on real FY-with-no-rows callers | **§4.1.2** — split inventory rows for narrative APIError (empty **`list`**, non-empty **`list`**, non-`list` per cure #15); KeyError cross-ref **happy/except** on non-empty **`list`** only |
 | 2 | Fallback-except specimen claimed non-latest **non-numeric** `amount` at `331`; **`float(t['amount'])` at `_prepare_transaction_summary` `265` runs for every row first** | **§4.1.2** KeyError narrative cross-ref — reachable specimen is non-latest **numeric-string** `amount` → `TypeError` at fallback `331`; non-numeric fails at `265`; **outcome rows unchanged** |
 
 ### Blocker cure index (Keith #851 comment `7798354594` — cure #13, accepted)
@@ -979,8 +988,8 @@ PR must report: option chosen, files changed, pytest + migrate-postgres evidence
 
 **Prior cures (still accepted, unchanged in substance):** cure #13 APIError happy/except + KeyError cross-ref columns; cure #12 §3.4.2 stored vs GET split + KeyError cross-ref scaffold; cure #11 page `success: False` session + §4.1 parity; cure #10 API `success: False` vs `narrative_stop_reason`; cure #9–#10 matrix/§9.4 **32+1**; §4.1/§4.1.2 split; §5.2.1 parenthesisation; exhaustive `legacy_unknown`; Option E/C §6.2; §8.3 ranges; §10.3 `c15dbf09` build base; figures R5,471.10 / R1,533.33 / R3,937.77 / 6; TB Dr=Cr=R5,471.10.
 
-**CI scope (honest):** Parent cure #13 tip **`29ea6d06`** — Keith reported GitHub Actions run **`49999535013`** (completed): **`test`** and **`migrate-postgres`** `conclusion: success`; **pytest counts not read** — **no count claim**. **This cure #14 commit:** CI not claimed until pushed and run completes. **Local pytest/migrate is not CI.** Analee CI fence = **`test`** + **`migrate-postgres`** jobs only.
+**CI scope (honest):** Parent cure #14 tip **`d86049a1`** — Keith reported GitHub Actions run **`50000849799`** (completed): **`test`** and **`migrate-postgres`** `conclusion: success`; **pytest counts not read** — **no count claim**. **This cure #15 commit:** CI not claimed until pushed and run completes. **Local pytest/migrate is not CI.** Analee CI fence = **`test`** + **`migrate-postgres`** jobs only.
 
 **Residual risks:** Metered token totals unproved without Chairman-authorized staging Generate; structured prompt quality at **300** output tokens remains `?` until by-use retest.
 
-**Status:** **READY** for Keith Gate 1 re-review (plan-only cure #14; no implementation).
+**Status:** **READY** for Keith Gate 1 re-review (plan-only cure #15; no implementation).
