@@ -650,15 +650,42 @@ def test_reproduction_riverside_specimen_plain_text():
         ('# One\n', 'One', '# '),
         ('## Two\n', 'Two', '## '),
         ('### Three\n', 'Three', '### '),
+        ('#### Four\n', 'Four', '#### '),
+        ('##### Five\n', 'Five', '##### '),
+        ('###### Six\n', 'Six', '###### '),
+        ('## Summary ##\n', 'Summary', '##'),
+        ('  ### Indented heading\n', 'Indented heading', '###'),
+        ('Setext title\n=====\n', 'Setext title', '===='),
+        ('Underline title\n-----\nBody text\n', 'Underline title', '-----'),
         (
             '| H1 | H2 |\n| --- | --- |\n| A | R1.00 |\n',
             'H1 H2',
             '|',
         ),
+        (
+            'Cat | Amt\n:- | -:\nRow | R1.00\n',
+            'Cat Amt',
+            ':-',
+        ),
+        (
+            '| a \\| b | c |\n| --- | --- |\n| x | y |\n',
+            'a | b c',
+            '\\|',
+        ),
         ('---\nbody\n', 'body', '---'),
+        ('- - -\nbody\n', 'body', '- -'),
+        ('* * *\nbody\n', 'body', '* *'),
         ('> quoted warning\n', 'quoted warning', '> '),
+        ('> > nested quoted\n', 'nested quoted', '> '),
+        ('> ## Heading inside quote\n', 'Heading inside quote', '#'),
     ],
-    ids=['h1', 'h2', 'h3', 'table', 'hr', 'blockquote'],
+    ids=[
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'closing_atx', 'indented_atx', 'setext_eq', 'setext_dash',
+        'table_outer_pipe', 'table_no_outer_pipe', 'table_escaped_pipe',
+        'hr', 'hr_spaced_dash', 'hr_spaced_star',
+        'blockquote', 'blockquote_nested', 'blockquote_heading',
+    ],
 )
 def test_plain_text_markdown_structure_legs(raw, needle, bad):
     from utils.insights_display import plain_insights_text
@@ -738,7 +765,15 @@ def test_mutation_rule_and_blockquote_structure_leg_red(monkeypatch):
     import utils.insights_display as display_mod
 
     monkeypatch.setattr(display_mod, '_line_is_horizontal_rule', lambda _line: False)
-    monkeypatch.setattr(display_mod, '_plain_blockquote_text', lambda _line: None)
+    monkeypatch.setattr(display_mod, '_peel_blockquote_inner', lambda _line: None)
     out = display_mod.plain_insights_text('---\n> warning line\n')
     with pytest.raises(AssertionError):
         assert '---' not in out and '> ' not in out
+
+
+def test_table_lone_pipe_line_not_a_table_without_separator():
+    """Pinned rule: a single pipe row is not flattened unless a separator row follows."""
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text('| only one cell |\n') == '| only one cell |\n'
+    assert plain_insights_text('orphan | row\nnext narrative\n') == 'orphan | row\nnext narrative\n'

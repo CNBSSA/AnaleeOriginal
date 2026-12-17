@@ -13,18 +13,42 @@ _ITALIC_STAR = re.compile(r'(?<!\*)\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)', re.DOT
 _ITALIC_UNDER = re.compile(
     r'(?<![_a-zA-Z0-9])_(?!_)([^_\n]+?)(?<!_)_(?![_a-zA-Z0-9])', re.DOTALL)
 _LINE_BULLET = re.compile(r'^\s*[-*+]\s+')
-_ATX_HEADING = re.compile(r'^(#{1,6})\s+(.+?)\s*$')
-_BLOCKQUOTE = re.compile(r'^\s*>\s?(.*)$')
+_ATX_HEADING = re.compile(r'^\s{0,3}(#{1,6})\s+(.+)$')
+_BLOCKQUOTE_PREFIX = re.compile(r'^\s*(?:>\s*)+')
+# Compact horizontal rules (---, ***, ___); spaced forms handled separately.
 _HR_LINE = re.compile(r'^\s*(\*{3,}|-{3,}|_{3,})\s*$')
-_TABLE_SEPARATOR_CELL = re.compile(r'^:?-{3,}:?$')
+_HR_LINE_SPACED = re.compile(r'^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})\s*$')
+_SETEXT_UNDERLINE = re.compile(r'^(=+|-+)\s*$')
+_TABLE_SEPARATOR_CELL = re.compile(r'^:?-{1,}:?$')
 
 
 def _split_md_table_cells(line: str) -> list[str] | None:
-    """Return table cells when line is a strict markdown pipe row (| a | b |)."""
+    """Split a markdown table row on unescaped pipe; needs two or more cells."""
     stripped = line.strip()
-    if not stripped.startswith('|'):
+    if '|' not in stripped:
         return None
-    cells = [part.strip() for part in stripped.strip('|').split('|')]
+    body = stripped
+    if body.startswith('|'):
+        body = body[1:]
+    if body.endswith('|'):
+        body = body[:-1]
+    cells: list[str] = []
+    buf: list[str] = []
+    idx = 0
+    while idx < len(body):
+        ch = body[idx]
+        if ch == '\\' and idx + 1 < len(body) and body[idx + 1] == '|':
+            buf.append('|')
+            idx += 2
+            continue
+        if ch == '|':
+            cells.append(''.join(buf).strip())
+            buf = []
+            idx += 1
+            continue
+        buf.append(ch)
+        idx += 1
+    cells.append(''.join(buf).strip())
     if len(cells) < 2:
         return None
     return cells
@@ -34,7 +58,7 @@ def _is_md_table_separator_line(line: str) -> bool:
     cells = _split_md_table_cells(line)
     if cells is None:
         return False
-    return all(_TABLE_SEPARATOR_CELL.fullmatch(cell or '---') for cell in cells)
+    return all(_TABLE_SEPARATOR_CELL.fullmatch(cell or '-') for cell in cells)
 
 
 def _md_table_row_plain(line: str) -> str | None:
@@ -52,21 +76,32 @@ def _is_md_table_row_line(line: str) -> bool:
 
 
 def _line_is_horizontal_rule(line: str) -> bool:
-    return _HR_LINE.match(line) is not None
+    return _HR_LINE.match(line) is not None or _HR_LINE_SPACED.match(line) is not None
+
+
+def _is_setext_underline(line: str) -> bool:
+    match = _SETEXT_UNDERLINE.match(line.strip())
+    if not match:
+        return False
+    chars = match.group(1)
+    return chars == '=' * len(chars) or chars == '-' * len(chars)
 
 
 def _plain_atx_heading_text(line: str) -> str | None:
     heading = _ATX_HEADING.match(line)
     if heading:
-        return heading.group(2)
+        text = heading.group(2).strip()
+        text = re.sub(r'\s+#+\s*$', '', text)
+        return text
     return None
 
 
-def _plain_blockquote_text(line: str) -> str | None:
-    quote = _BLOCKQUOTE.match(line)
-    if quote:
-        return quote.group(1)
-    return None
+def _peel_blockquote_inner(line: str) -> str | None:
+    """Return line content after all leading blockquote markers, or None."""
+    match = _BLOCKQUOTE_PREFIX.match(line)
+    if not match:
+        return None
+    return line[match.end():]
 
 
 def _strip_markdown_structure(text: str) -> str:
@@ -75,29 +110,45 @@ def _strip_markdown_structure(text: str) -> str:
     idx = 0
     while idx < len(lines):
         line = lines[idx]
-        if _is_md_table_row_line(line) or (
+        if (
             idx + 1 < len(lines)
-            and _is_md_table_row_line(lines[idx])
+            and line.strip()
+            and _is_md_table_row_line(line)
             and _is_md_table_separator_line(lines[idx + 1])
         ):
-            if _is_md_table_row_line(line):
-                while idx < len(lines) and _is_md_table_row_line(lines[idx]):
-                    plain_row = _md_table_row_plain(lines[idx])
-                    if plain_row is not None:
-                        out_lines.append(plain_row)
-                    idx += 1
-                continue
+            while idx < len(lines) and (
+                _is_md_table_row_line(lines[idx])
+                or _is_md_table_separator_line(lines[idx])
+            ):
+                plain_row = _md_table_row_plain(lines[idx])
+                if plain_row is not None:
+                    out_lines.append(plain_row)
+                idx += 1
+            continue
+        if (
+            line.strip()
+            and idx + 1 < len(lines)
+            and _is_setext_underline(lines[idx + 1])
+            and _plain_atx_heading_text(line) is None
+            and not _is_md_table_row_line(line)
+            and _peel_blockquote_inner(line) is None
+        ):
+            out_lines.append(line.strip())
+            idx += 2
+            continue
         if _line_is_horizontal_rule(line):
+            idx += 1
+            continue
+        inner = _peel_blockquote_inner(line)
+        if inner is not None:
+            cleaned_inner = _strip_markdown_structure(inner)
+            if cleaned_inner:
+                out_lines.extend(cleaned_inner.split('\n'))
             idx += 1
             continue
         heading_text = _plain_atx_heading_text(line)
         if heading_text is not None:
             out_lines.append(heading_text)
-            idx += 1
-            continue
-        quote_text = _plain_blockquote_text(line)
-        if quote_text is not None:
-            out_lines.append(quote_text)
             idx += 1
             continue
         out_lines.append(line)
