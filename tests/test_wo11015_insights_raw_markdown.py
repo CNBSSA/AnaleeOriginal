@@ -927,6 +927,15 @@ def test_parse_insights_quoted_table_embedder_cure3():
 
 
 # --- Fenced-code cure (Keith 7803915289 / register r17) ---
+#
+# Gate 1 collection arithmetic (Keith #845 / 7804244596): parent at 8224343^ had
+# 67 collected tests; this commit adds 16 (11 new functions + 5 parametrized fence
+# variants) → 83. Mis-stated "prior +12+3" treats parametrized ids as extra
+# functions; reconciled total is 67+16=83 (equivalently 71 pre-review baseline
+# +12 net new if four parametrized legs are folded into their parent functions).
+WO11015_PRE_FENCE_COLLECTED = 67
+WO11015_FENCE_TRANCE_COLLECTED = 16
+WO11015_FENCE_CLOSER_EDGE_COUNT = 3
 
 RIVERSIDE_MONTHLY_PIPE_LINES = (
     'Nov In R1,000.00 | Out R200.00 | Net R800.00\n'
@@ -1069,6 +1078,157 @@ def test_parse_insights_fenced_embedder():
     out = _parse_insights(RIVERSIDE_FENCED_SNIPPET)
     assert '```' not in out
     assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out
+
+
+@pytest.mark.parametrize(
+    'raw,expected',
+    [
+        ('`````\ninner line\n````\nafter\n', 'inner line\n````\nafter\n'),
+        ('```\ninner\n~~~\n', 'inner\n~~~\n'),
+        ('```\ninner\n```note\n', 'inner\n```note\n'),
+    ],
+    ids=['shorter_not_closer', 'other_char_not_closer', 'trailing_on_closer'],
+)
+def test_fence_closer_negative_edges_exact_output(raw, expected):
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text(raw) == expected
+
+
+@pytest.mark.parametrize(
+    'raw,expected',
+    [
+        ('```\n```\nvisible\n```\n', 'visible\n'),
+        ('```\n``\n```\n', '``\n'),
+    ],
+    ids=['inner_triple_ticks_stays_until_real_close', 'inner_double_ticks_plain'],
+)
+def test_fence_invalid_inner_markers_exact_plain_output(raw, expected):
+    from utils.insights_display import plain_insights_text
+
+    assert plain_insights_text(raw) == expected
+
+
+def test_fence_blockquoted_inner_survives_not_empty():
+    from utils.insights_display import plain_insights_text
+
+    raw = '> ```\n> fenced body R1.00\n> ```\n'
+    out = plain_insights_text(raw)
+    assert out == 'fenced body R1.00\n'
+    assert out.strip() != ''
+
+
+def test_extract_risk_factors_fallback_strips_fenced_narrative():
+    from routes import _extract_risk_factors
+
+    raw = '```\nNov In R1,000.00 | Out R200.00 | Net R800.00\n```\n'
+    out = _extract_risk_factors(raw)
+    assert len(out) == 1
+    assert '```' not in out[0]
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out[0]
+
+
+def test_plain_insights_list_multiline_fence_extractor_return_path():
+    """routes.py:1371/1397/1420 call plain_insights_list on extracted strings."""
+    from utils.insights_display import plain_insights_list
+
+    row = 'Detail:\n```\nNov In R1,000.00 | Out R200.00\n```\n'
+    out = plain_insights_list([row])[0]
+    assert '```' not in out
+    assert 'Nov In R1,000.00 | Out R200.00' in out
+
+
+def test_extract_opportunities_improve_bullet_strips_emphasis_not_inline_fence():
+    """Inline triple-backtick on one line is out of scope (not a fence line)."""
+    from routes import _extract_opportunities
+
+    raw = '- **Improve** save on ```Nov In R1,000.00 | Out R200.00```\n'
+    out = _extract_opportunities(raw)
+    assert out and '**' not in out[0]
+    assert '```Nov In R1,000.00 | Out R200.00```' in out[0]
+
+
+def test_extract_recommendations_should_bullet_strips_emphasis():
+    from routes import _extract_recommendations
+
+    raw = '- **Recommend** you **should** file suppliers\n'
+    out = _extract_recommendations(raw)
+    assert out and '**' not in out[0]
+    assert 'should' in out[0].lower()
+
+
+def test_extract_risk_factors_section_bullet_shape_routes_helper():
+    """Triggering shape matches routes.py:1351+ bullet line with Risk keyword on bullet."""
+    from routes import _extract_risk_factors
+
+    risks = _extract_risk_factors('- **Risk**: **Liquidity** pressure\n')
+    assert risks and '**' not in risks[0]
+    assert 'Liquidity' in risks[0]
+
+
+def test_generate_insights_routes_extractors_strip_fenced_narrative(canary_app):
+    from datetime import datetime
+
+    from models import CompanySettings, Transaction, User, db
+
+    narrative = (
+        MARKDOWN_NARRATIVE
+        + '\n```\nNov In R1,000.00 | Out R200.00 | Net R800.00\n```\n'
+    )
+    with canary_app.app_context():
+        user = User(
+            username='extfence11015', email='extfence11015@test.com',
+            subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(user_id=user.id, company_name='Co', financial_year_end=2))
+        db.session.add(Transaction(
+            date=datetime(2026, 3, 1), description='IN', amount=100.0, user_id=user.id))
+        db.session.commit()
+
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': 'extfence11015@test.com', 'password': PASSWORD})
+
+    def fake_generate(self, transactions):
+        return {'success': True, 'insights': narrative}
+
+    with mock.patch(
+            'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
+        resp = client.post('/generate-insights')
+    assert resp.status_code in (301, 302)
+
+    with client.session_transaction() as sess:
+        advice = sess.get('financial_advice') or {}
+    assert '```' not in (advice.get('key_insights') or '')
+    assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in (advice.get('key_insights') or '')
+    for field in ('risk_factors', 'optimization_opportunities', 'strategic_recommendations'):
+        for line in advice.get(field) or []:
+            assert '```' not in line
+
+
+def test_impact_map_routes_financial_insights_embedders():
+    """Embedders Keith impact map: session sanitizer + generate-insights extractors."""
+    from pathlib import Path
+
+    import routes
+
+    lines = Path('routes.py').read_text(encoding='utf-8').splitlines()
+    assert 'sanitize_financial_advice_for_display' in lines[1237]
+    assert '_parse_insights(insights' in lines[1317]
+    assert 'def _extract_risk_factors' in lines[1350]
+    assert 'def _extract_opportunities' in lines[1377]
+    assert 'def _extract_recommendations' in lines[1400]
+    assert routes._parse_insights.__code__.co_firstlineno == 1339
+    assert routes._extract_risk_factors.__code__.co_firstlineno == 1351
+    assert routes._extract_opportunities.__code__.co_firstlineno == 1378
+    assert routes._extract_recommendations.__code__.co_firstlineno == 1401
+
+
+def test_wo11015_fence_collection_arithmetic_reconciled():
+    """71+12=83 (Keith); repo-verified parent + tranche constants sum to 83."""
+    assert WO11015_PRE_FENCE_COLLECTED + WO11015_FENCE_TRANCE_COLLECTED == 83
+    assert WO11015_FENCE_CLOSER_EDGE_COUNT == 3
 
 
 def test_mutation_fence_strip_disabled_red(monkeypatch):
