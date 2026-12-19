@@ -105,6 +105,14 @@ def _nav_tb_snippet(html: str) -> str:
     return html[start:start + 200]
 
 
+def _waiting_list_snippet(html: str) -> str:
+    start = html.find('Waiting for approval')
+    assert start != -1, 'Waiting for approval section missing'
+    end = html.find('Recent decisions', start)
+    assert end != -1, 'Recent decisions section missing'
+    return html[start:end]
+
+
 def test_non_administrator_never_sees_tb_approvals_nav_link(canary_app):
     client, _uid = _login_client(canary_app, admin=False, n=1)
     html = client.get('/dashboard').get_data(as_text=True)
@@ -162,6 +170,46 @@ def test_embedder_bank_statements_upload_renders_admin_doorway(canary_app):
     admin, _aid = _login_client(canary_app, admin=True, n=7)
     html = admin.get('/bank-statements/upload').get_data(as_text=True)
     assert TB_APPROVALS_HREF.search(html)
+
+
+def test_pending_excludes_approved_and_declined_from_count_badge_and_waiting_list(canary_app):
+    """M4 guard: decided rows must not inflate pending_count() or the waiting list."""
+    uid_open = _seed_client_with_tb(canary_app, n=50)
+    uid_yes = _seed_client_with_tb(canary_app, n=51)
+    uid_no = _seed_client_with_tb(canary_app, n=52)
+    _request_approvals(canary_app, [uid_open, uid_yes, uid_no])
+
+    admin, _admin_id = _login_client(canary_app, admin=True, n=9)
+    with canary_app.app_context():
+        rec_yes = TrialBalanceApproval.query.filter_by(user_id=uid_yes).one()
+        rec_no = TrialBalanceApproval.query.filter_by(user_id=uid_no).one()
+
+    admin.post(
+        f'/admin/tb-approvals/{rec_yes.id}/decide',
+        data={'decision': 'approve', 'note': 'ok'},
+        follow_redirects=True,
+    )
+    admin.post(
+        f'/admin/tb-approvals/{rec_no.id}/decide',
+        data={'decision': 'decline', 'note': 'incomplete'},
+        follow_redirects=True,
+    )
+
+    with canary_app.app_context():
+        assert tb_approval.pending_count() == 1
+
+    nav_html = admin.get('/dashboard').get_data(as_text=True)
+    match = PENDING_BADGE.search(nav_html)
+    assert match and match.group(1) == '1'
+
+    listing = admin.get('/admin/tb-approvals')
+    assert listing.status_code == 200
+    page = listing.get_data(as_text=True)
+    assert 'Waiting for approval (1)' in page
+    waiting = _waiting_list_snippet(page)
+    assert 'CLIENT 50' in waiting
+    assert 'CLIENT 51' not in waiting
+    assert 'CLIENT 52' not in waiting
 
 
 def test_tb_approval_pending_count_matches_requested_rows(canary_app):
