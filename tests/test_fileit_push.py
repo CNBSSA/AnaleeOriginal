@@ -6,6 +6,7 @@ from the Practice Club roster with the workspace's own ref; idempotent; every
 refusal is a plain message, never a 500. HTTP is mocked — no network.
 """
 import io
+import json
 from unittest import mock
 
 import openpyxl
@@ -71,7 +72,23 @@ def test_dark_by_default_404_and_no_button(canary_app, monkeypatch):
 def test_button_shows_in_a_workspace_when_on(canary_app, monkeypatch):
     client = _club_workspace_client(canary_app, monkeypatch)
     _on(monkeypatch)
-    assert b"File in FileIt" in client.get("/trial-balance").data
+    html = client.get("/trial-balance").get_data(as_text=True)
+    assert "File in FileIt" in html
+    # Embedder: templates/reports/trial_balance.html posts to send_trial_balance.
+    assert "/fileit/trial-balance" in html and 'method="post"' in html.lower()
+
+
+def test_app_embedder_registers_fileit_push_blueprint(canary_app):
+    """Embedder: app.py calls fileit_push.register — route must exist at boot."""
+    endpoints = {rule.endpoint for rule in canary_app.url_map.iter_rules()}
+    assert "fileit_push.send_trial_balance" in endpoints
+
+
+def test_manifest_embedder_lists_fileit_send_trial_balance():
+    """Embedder: feature_manifest.json records the FileIt send endpoint."""
+    from feature_manifest import load_manifest
+
+    assert "fileit_push.send_trial_balance" in load_manifest()["routes"]
 
 
 def test_outside_a_workspace_nothing_is_sent(canary_app, monkeypatch):
@@ -129,6 +146,20 @@ def test_happy_path_files_the_same_workbook_as_download_excel(canary_app, monkey
     assert up.kwargs["data"]["source_app"] == "analee"
     name, content, ctype = up.kwargs["files"]["file"]
     assert name.endswith(".xlsx") and ctype.endswith("spreadsheetml.sheet")
+
+    # Embedder: send_trial_balance → file_trial_balance (Work #11034 period_end).
+    from models import CompanySettings, User, db
+    from provisioning import WORKSPACE_EMAIL_DOMAIN
+    from reports.trial_balance_service import load_trial_balance
+
+    meta = json.loads(up.kwargs["data"]["metadata"])
+    with canary_app.app_context():
+        ws = User.query.filter_by(email=f"client+{REF}@{WORKSPACE_EMAIL_DOMAIN}").one()
+        ctx = load_trial_balance(ws.id)
+        inclusive = CompanySettings.financial_year_period_end_inclusive(
+            ctx.end_date).strftime("%Y-%m-%d")
+    assert meta["period_end"] == inclusive
+    assert meta["period_start"] == ctx.start_date.strftime("%Y-%m-%d")
 
     exported = client.get("/trial-balance/export").data
 
