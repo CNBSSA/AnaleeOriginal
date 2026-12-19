@@ -618,9 +618,7 @@ def tb_approvals():
                         'company_name': company.company_name if company else '(no company settings)'})
         return out
 
-    pending = (TrialBalanceApproval.query
-               .filter_by(status=tb_approval.STATUS_REQUESTED)
-               .order_by(TrialBalanceApproval.requested_at.asc()).all())
+    pending = tb_approval.pending_records_query().all()
     decided = (TrialBalanceApproval.query
                .filter(TrialBalanceApproval.status != tb_approval.STATUS_REQUESTED)
                .order_by(TrialBalanceApproval.decided_at.desc()).limit(50).all())
