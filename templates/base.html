@@ -145,6 +145,11 @@
                                 </form>
                             </li>
                             {% endif %}
+                            {% if current_user.is_admin %}
+                            <li class="nav-item">
+                                <a class="nav-link" href="{{ url_for('admin.tb_approvals') }}">TB Approvals{% if tb_approvals_pending_count > 0 %} <span class="badge bg-danger">{{ tb_approvals_pending_count }}</span>{% endif %}</a>
+                            </li>
+                            {% endif %}
                             {% if session.get('club_session') %}
                             {# Way back to the Practice Club member home for members who
                                arrived via Club SSO (Festus 2026-08-27: "how do I
