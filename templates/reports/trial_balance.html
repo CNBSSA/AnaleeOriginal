@@ -43,6 +43,9 @@
                     {% elif approval.state == 'requested' %}
                         <strong>Waiting for an administrator's approval</strong>
                         (requested {{ approval.record.requested_at.strftime('%Y-%m-%d %H:%M') if approval.record.requested_at else '' }}). It can be sent once approved.
+                        {% if fileit_push_available %}
+                        <span class="d-block small">After approval, use <strong>File in FileIt</strong> above or the share link to complete the send.</span>
+                        {% endif %}
                     {% elif approval.state == 'stale' %}
                         <strong>Changed since it was approved.</strong> The figures moved after the last request; request approval again.
                     {% elif approval.state == 'declined' %}
@@ -56,6 +59,17 @@
                     {% if csrf_token is defined %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
                     <button type="submit" class="btn btn-sm btn-primary">Request approval to send</button>
                 </form>
+                {% elif approval.state == 'requested' and approval.can_decide and approval.record %}
+                <form method="post" action="{{ url_for('reports.trial_balance_decide_approval', **period_query) }}" class="d-flex flex-wrap gap-1 align-items-center">
+                    {% if csrf_token is defined %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
+                    <input type="hidden" name="approval_id" value="{{ approval.record.id }}">
+                    <input type="text" name="note" class="form-control form-control-sm" placeholder="Note (optional)" maxlength="500" style="max-width: 14rem;">
+                    <button type="submit" name="decision" value="approve" class="btn btn-success btn-sm"
+                            onclick="return confirm('Approve this trial balance for sending?')">Approve for send</button>
+                    <button type="submit" name="decision" value="decline" class="btn btn-outline-danger btn-sm">Decline</button>
+                </form>
+                {% elif approval.state == 'requested' and current_user.is_admin %}
+                <a class="btn btn-sm btn-outline-primary" href="{{ url_for('admin.tb_approvals') }}">Open TB Approvals</a>
                 {% endif %}
             </div>
             {% endif %}

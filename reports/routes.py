@@ -563,6 +563,58 @@ def trial_balance_request_approval():
     return redirect(url_for('reports.trial_balance', **_period_query_string()))
 
 
+@reports.route('/trial-balance/decide-approval', methods=['POST'])
+@login_required
+def trial_balance_decide_approval():
+    """Approve or decline a pending trial balance from the Trial Balance page.
+
+    An administrator may decide while viewing a client workspace when the
+    practice owner in ``practice_return_uid`` is ``is_admin``, or when signed
+    in directly as an administrator.
+    """
+    from models import TrialBalanceApproval
+
+    back = url_for('reports.trial_balance', **_period_query_string())
+    admin_id = tb_approval.deciding_user_id()
+    if admin_id is None:
+        flash('Only an Analee administrator can approve trial balances.', 'error')
+        return redirect(back)
+
+    record_id = request.form.get('approval_id', type=int)
+    if not record_id:
+        flash('Missing approval request.', 'error')
+        return redirect(back)
+    record = TrialBalanceApproval.query.get_or_404(record_id)
+    if record.user_id != current_user.id:
+        flash('That approval request is not for this company.', 'error')
+        return redirect(back)
+
+    try:
+        ctx = load_trial_balance(current_user.id, **_requested_period(current_user.id))
+    except (BadPeriodError, ValueError) as exc:
+        flash(str(exc))
+        return redirect(back)
+
+    if record.status != tb_approval.STATUS_REQUESTED:
+        flash('That request has already been decided.', 'warning')
+        return redirect(back)
+    if (record.tb_fingerprint != tb_approval.fingerprint(ctx)
+            or record.period_end != tb_approval._as_date(
+                tb_approval._period_end(ctx))):
+        flash('The figures on screen have changed since this was requested. '
+              'Request approval again for the current trial balance.')
+        return redirect(back)
+
+    approve = request.form.get('decision') == 'approve'
+    tb_approval.decide(record, admin_id=admin_id, approve=approve,
+                       note=request.form.get('note', ''))
+    if approve:
+        flash('Trial balance approved for sending.', 'success')
+    else:
+        flash('Trial balance approval declined.', 'info')
+    return redirect(back)
+
+
 @reports.route('/trial-balance/export')
 @login_required
 def trial_balance_export():

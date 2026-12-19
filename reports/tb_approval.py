@@ -20,7 +20,7 @@ import hashlib
 import os
 from datetime import datetime
 
-from models import CompanySettings, TrialBalanceApproval, db
+from models import CompanySettings, TrialBalanceApproval, User, db
 
 STATUS_REQUESTED = 'requested'
 STATUS_APPROVED = 'approved'
@@ -64,8 +64,38 @@ def latest(user_id: int, period_end) -> TrialBalanceApproval | None:
             .first())
 
 
+def deciding_user_id() -> int | None:
+    """Who may approve/decline while viewing this company's trial balance.
+
+    An accountant working inside a client workspace is signed in as the
+    workspace ``User`` (never ``is_admin``). The practice owner who opened the
+    workspace is stored in ``session['practice_return_uid']``; when that
+    account is an Analee administrator, it may decide here without leaving the
+    client workspace.
+    """
+    from flask import session
+    from flask_login import current_user
+
+    if current_user.is_authenticated and current_user.is_admin:
+        return int(current_user.id)
+    raw = session.get('practice_return_uid')
+    if raw is None:
+        return None
+    accountant = User.query.get(int(raw))
+    if (accountant is None or accountant.is_deleted
+            or not accountant.is_admin):
+        return None
+    return int(accountant.id)
+
+
+def actor_can_decide() -> bool:
+    return deciding_user_id() is not None
+
+
 def status_for(user_id: int, ctx) -> dict:
     """What the Trial Balance page shows: state + the record behind it."""
+    from flask import has_request_context
+
     record = latest(user_id, _period_end(ctx))
     if record is None:
         state = 'none'
@@ -75,7 +105,13 @@ def status_for(user_id: int, ctx) -> dict:
         state = 'requested' if record.tb_fingerprint == fingerprint(ctx) else 'stale'
     else:
         state = 'declined'
-    return {'state': state, 'record': record, 'required': enabled()}
+    can_decide = actor_can_decide() if has_request_context() else False
+    return {
+        'state': state,
+        'record': record,
+        'required': enabled(),
+        'can_decide': can_decide,
+    }
 
 
 def is_approved(user_id: int, ctx) -> bool:
