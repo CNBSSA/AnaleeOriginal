@@ -130,5 +130,16 @@ def decide(record: TrialBalanceApproval, *, admin_id: int, approve: bool,
     return record
 
 
+def pending_records_query():
+    """Rows awaiting an administrator decision (same filter as the admin listing)."""
+    return (TrialBalanceApproval.query
+            .filter_by(status=STATUS_REQUESTED)
+            .order_by(TrialBalanceApproval.requested_at.asc()))
+
+
+def pending_count() -> int:
+    return pending_records_query().count()
+
+
 def _as_date(value):
     return value.date() if isinstance(value, datetime) else value

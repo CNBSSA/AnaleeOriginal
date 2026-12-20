@@ -381,6 +381,19 @@ def create_app(env=None):
             from services.company_switcher import switcher_template_context
             return switcher_template_context()
 
+        @app.context_processor
+        def _sentry_browser_context():
+            from services.sentry_browser_config import sentry_browser_template_context
+            return sentry_browser_template_context()
+
+        @app.context_processor
+        def _tb_approval_nav_context():
+            """Ordinary-nav doorway to /admin/tb-approvals for administrators (WO #11383)."""
+            if not current_user.is_authenticated or not getattr(current_user, 'is_admin', False):
+                return {'tb_approvals_pending_count': 0}
+            from reports import tb_approval
+            return {'tb_approvals_pending_count': tb_approval.pending_count()}
+
         @app.before_request
         def _analee_entitlement_gate():
             """Restrict Analee to Practice Club members OR Accountants/Analee

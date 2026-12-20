@@ -13,6 +13,7 @@
          Analyze tutorial until it is shown (neither was ever loaded; 2026-09-30). -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
     <link href="{{ url_for('static', filename='styles.css') }}" rel="stylesheet">
+    {% include 'includes/sentry_browser.html' %}
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/plotly-latest.min.js"></script>
 </head>
@@ -142,6 +143,11 @@
                                         Send TB &rarr; THE ACCOUNTANTS
                                     </button>
                                 </form>
+                            </li>
+                            {% endif %}
+                            {% if current_user.is_admin %}
+                            <li class="nav-item">
+                                <a class="nav-link" href="{{ url_for('admin.tb_approvals') }}">TB Approvals{% if tb_approvals_pending_count > 0 %} <span class="badge bg-danger">{{ tb_approvals_pending_count }}</span>{% endif %}</a>
                             </li>
                             {% endif %}
                             {% if session.get('club_session') %}

@@ -21,26 +21,14 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for account in accounts %}
+                        {% for row in activity_rows %}
                         <tr>
-                            <td>{{ account.link }}</td>
-                            <td>{{ account.name }}</td>
-                            <td>{{ account.category }}</td>
-                            <td class="text-end">
-                                {% set debits = account.transactions|selectattr('amount', 'gt', 0)|sum(attribute='amount')|default(0) %}
-                                {{ '%.2f'|format(debits) }}
-                            </td>
-                            <td class="text-end">
-                                {% set credits = account.transactions|selectattr('amount', 'lt', 0)|sum(attribute='amount')|abs|default(0) %}
-                                {{ '%.2f'|format(credits) }}
-                            </td>
-                            <td class="text-end">
-                                {% if account.link in tb_bank_balances %}
-                                {{ '%.2f'|format(tb_bank_balances[account.link]) }}
-                                {% else %}
-                                {{ '%.2f'|format(debits - credits) }}
-                                {% endif %}
-                            </td>
+                            <td>{{ row.link }}</td>
+                            <td>{{ row.name }}</td>
+                            <td>{{ row.category }}</td>
+                            <td class="text-end">{{ '%.2f'|format(row.debits) }}</td>
+                            <td class="text-end">{{ '%.2f'|format(row.credits) }}</td>
+                            <td class="text-end">{{ '%.2f'|format(row.balance) }}</td>
                         </tr>
                         {% endfor %}
                     </tbody>

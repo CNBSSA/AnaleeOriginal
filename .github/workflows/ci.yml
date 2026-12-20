@@ -31,6 +31,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: WO-11358 browser Sentry shipped JS gate
+        run: node tests/fixtures/wo11358_sentry_browser_node.mjs
       - name: Run test suite
         run: pytest tests/ -q
 

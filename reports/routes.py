@@ -344,7 +344,12 @@ def cashbook():
 @reports.route('/general-ledger')
 @login_required
 def general_ledger():
-    """Display general ledger report"""
+    """Display general ledger report (Account Activity).
+
+    Dr/Cr and balances come from the locked TB via
+    ``account_activity_rows_for_fy`` (Work #11025 residual) so the screen
+    agrees with the trial balance for the selected financial year.
+    """
     try:
         try:
             company_settings = require_company_settings(current_user.id)
@@ -355,21 +360,29 @@ def general_ledger():
             raise
 
         from services.workspace_fy import default_fy_start_year
-        from services.tb_workspace_metrics import trial_balance_metrics_for_fy
+        from services.tb_workspace_metrics import (
+            account_activity_rows_for_fy,
+            trial_balance_metrics_for_fy,
+        )
 
         selected_fy = request.args.get('financial_year', type=int)
         if selected_fy is None:
             selected_fy = default_fy_start_year(current_user.id, company_settings)
-        tb_bank_balances = trial_balance_metrics_for_fy(
+        tb_metrics = trial_balance_metrics_for_fy(
             current_user.id, company_settings, selected_fy,
-        ).get('bank_balances_by_link', {})
+        )
+        # Bank balances kept for any embedder that still reads the name; rows
+        # already carry the same TB figures in Debits/Credits/Balance.
+        tb_bank_balances = tb_metrics.get('bank_balances_by_link', {})
+        activity_rows = account_activity_rows_for_fy(
+            current_user.id, company_settings, selected_fy, metrics=tb_metrics,
+        )
 
-        accounts = Account.query.filter_by(user_id=current_user.id).order_by(Account.link).all()
-        
         return render_template('reports/general_ledger.html',
-                             accounts=accounts,
-                             tb_bank_balances=tb_bank_balances)
-                             
+                             activity_rows=activity_rows,
+                             tb_bank_balances=tb_bank_balances,
+                             financial_year=selected_fy)
+
     except Exception as e:
         logger.error(f"Error generating general ledger: {str(e)}")
         flash('Error generating general ledger')
