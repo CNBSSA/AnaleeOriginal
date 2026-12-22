@@ -1,5 +1,6 @@
 {
   "nav": [
+    "admin.tb_approvals",
     "auth.logout",
     "bank_statements.upload",
     "chat.chat_interface",

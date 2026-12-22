@@ -1,0 +1,12 @@
+{% if sentry_browser is defined and sentry_browser.enabled %}
+{# @sentry/browser 8.55.0 bundle.min.js (errors only). SRI from getsentry/sentry-release-registry packages/npm/@sentry/browser/8.55.0.json #}
+<meta name="analee-sentry-browser" content="enabled">
+<script
+  src="https://browser.sentry-cdn.com/8.55.0/bundle.min.js"
+  integrity="sha384-BlRl+vkcjdIA/AKRb8zWtiqlVVXepUsSv0+vho7ZMUTsNudEyQjGUKo9W86Hc1EC"
+  crossorigin="anonymous"
+  referrerpolicy="no-referrer"
+></script>
+<script type="application/json" id="analee-sentry-browser-config">{{ sentry_browser | tojson }}</script>
+<script src="{{ url_for('static', filename='js/sentry_browser.js') }}" referrerpolicy="no-referrer"></script>
+{% endif %}

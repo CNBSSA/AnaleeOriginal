@@ -130,6 +130,20 @@ def test_both_import_paths_start_it():
 
 def test_scheduling_returns_immediately_and_runs_off_request(app, monkeypatch):
     """The caller must not wait for the work."""
+    from models import User, db
+
+    with app.app_context():
+        user = User(
+            username='scheduser',
+            email='sched@test.com',
+            subscription_status='active',
+            autoprocess_on_import=True,
+        )
+        user.set_password('x')
+        db.session.add(user)
+        db.session.commit()
+        user_id = user.id
+
     started = threading.Event()
     release = threading.Event()
 
@@ -143,7 +157,7 @@ def test_scheduling_returns_immediately_and_runs_off_request(app, monkeypatch):
     monkeypatch.setenv('ANALEE_AUTOPROCESS_ON_IMPORT', '1')
 
     began = time.monotonic()
-    assert schedule_file_autoprocess(app, 1, 1) is True
+    assert schedule_file_autoprocess(app, 1, user_id) is True
     elapsed = time.monotonic() - began
 
     assert elapsed < 1.0, "scheduling blocked the caller"

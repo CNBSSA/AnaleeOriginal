@@ -33,7 +33,7 @@ import os
 
 from config import env_flag
 
-from flask import session
+from flask import jsonify, redirect, session, url_for
 
 
 def enforcement_enabled():
@@ -107,3 +107,91 @@ def read_only_allowed(method, endpoint):
     if (method or "").upper() not in SAFE_METHODS:
         return False
     return (endpoint or "") not in NON_READ_GET_ENDPOINTS
+
+
+#: Writes that finish initial company setup on the standalone door (WO #11022).
+#: Non-entitled users (e.g. ``login_only`` self-registrations) must still be
+#: able to save company settings, provision a bank account, and land their
+#: first statement — once that journey is done the commercial write block
+#: applies again.
+SETUP_FUNNEL_WRITE_ENDPOINTS = frozenset({
+    "main.company_settings",
+    "bank_statements.upload",
+    "ocr.upload_statement",
+    "ocr.confirm_receipt",
+})
+
+
+def company_setup_complete(user_id: int) -> bool:
+    """True when entity is chosen and at least one active bank account exists."""
+    from models import Account, CompanySettings
+
+    settings = CompanySettings.query.filter_by(user_id=user_id).first()
+    if not settings or not settings.entity_id:
+        return False
+    return Account.query.filter(
+        Account.user_id == user_id,
+        Account.link.like("ca.810%"),
+        Account.is_active.is_(True),
+    ).first() is not None
+
+
+ENTITLEMENT_DENIED_MESSAGE = (
+    "Analee is available to The Accountants subscribers and Practice Club members."
+)
+
+ENTITLEMENT_DENIED_JSON = {
+    "success": False,
+    "error": ENTITLEMENT_DENIED_MESSAGE,
+}
+
+
+def wants_api_entitlement_response(request) -> bool:
+    """True when the client expects JSON (fetch/XHR), not an HTML redirect."""
+    xhr = (request.headers.get("X-Requested-With") or "").strip().lower()
+    if xhr in ("xmlhttprequest", "fetch"):
+        return True
+    if getattr(request, "is_json", False):
+        return True
+    content_type = (request.content_type or "").split(";", 1)[0].strip().lower()
+    if content_type == "application/json":
+        return True
+    accept = (request.headers.get("Accept") or "").lower()
+    if "application/json" in accept and "text/html" not in accept.split(",")[0]:
+        return True
+    return False
+
+
+def entitlement_denied_response(request):
+    """Redirect HTML navigations; return JSON 403 for fetch/XHR callers."""
+    if wants_api_entitlement_response(request):
+        return jsonify(ENTITLEMENT_DENIED_JSON), 403
+    return redirect(url_for("main.entitlement_required"))
+
+
+def setup_funnel_write_allowed(method, endpoint, user) -> bool:
+    """May a non-entitled user POST to finish (or start) company setup?
+
+    Allows company settings until entity+bank accounts exist. Statement funnel
+    writes (CSV/OCR upload + OCR confirm) are allowed only while no file is
+    stored yet — the cap applies even when company setup is incomplete.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if (method or "").upper() not in ("POST", "PUT", "PATCH"):
+        return False
+    ep = endpoint or ""
+    if ep not in SETUP_FUNNEL_WRITE_ENDPOINTS:
+        return False
+    uid = user.id
+    if ep == "main.company_settings":
+        return not company_setup_complete(uid)
+    if ep in (
+        "bank_statements.upload",
+        "ocr.upload_statement",
+        "ocr.confirm_receipt",
+    ):
+        from models import UploadedFile
+
+        return UploadedFile.query.filter_by(user_id=uid).count() == 0
+    return False

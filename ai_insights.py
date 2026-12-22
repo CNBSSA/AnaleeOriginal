@@ -6,6 +6,10 @@ import anthropic
 from anthropic import APIError, RateLimitError
 from nlp_utils import get_claude_client as get_openai_client, categorize_transaction
 from config import CLAUDE_MODEL
+from services.deposit_reconciliation import (
+    deposit_buckets_from_rows,
+    format_income_bridge_for_prompt,
+)
 from services.statement_insights import (
     analyze_statement_transactions,
     format_statement_analysis_for_prompt,
@@ -151,6 +155,7 @@ class FinancialInsightsGenerator:
             if not self.client:
                 result = self._generate_fallback_insights(transactions)
                 result['statement_analysis'] = statement_analysis
+                result.setdefault('narrative_stop_reason', None)
                 return result
 
             # Prepare transaction data for analysis
@@ -160,7 +165,8 @@ class FinancialInsightsGenerator:
             latest_transaction = transactions[0] if transactions else None
             if latest_transaction:
                 try:
-                    category, confidence, explanation = categorize_transaction(latest_transaction['description'])
+                    category, confidence, explanation = categorize_transaction(
+                        latest_transaction.get('description', ''))
                 except (APIError, RateLimitError) as e:
                     logger.error(f"AI API Error in categorization: {str(e)}")
                     self.service_status.record_error(e)
@@ -172,28 +178,35 @@ class FinancialInsightsGenerator:
             else:
                 category, confidence, explanation = None, 0, "No transaction to analyze"
 
+            narrative_stop_reason = None
             # Generate combined insights using OpenAI with environment-specific handling
             try:
                 if self.env == 'production':
                     # Production: More conservative token usage and caching
                     max_tokens = 300
-                    temperature = 0.5
                 else:
                     # Development: More experimental
                     max_tokens = 500
-                    temperature = 0.7
+
+                narrative_system = (
+                    "You are a financial analyst. Amounts are South African rand (R). "
+                    "Reply with exactly four sections using these display titles as headers "
+                    "(ATX ## or plain line), in this order only, each followed by one or more "
+                    "\"- \" bullets: Key Insights; Risk Factors; Optimization Opportunities; "
+                    "Strategic Recommendations. Base each bullet on the figures given.")
+                narrative_user = (
+                    "Analyze these financial transactions and provide the four sections:\n\n"
+                    f"{transaction_summary}")
 
                 response = self.client.messages.create(
                     model=CLAUDE_MODEL,
                     max_tokens=max_tokens,
-                    system=("You are a financial analyst providing insights on transaction data. "
-                            "Amounts are South African rand (R) from the company's own bank "
-                            "statements; the summary covers every transaction in the period. "
-                            "Base each point on the figures given."),
-                    messages=[{"role": "user", "content": f"Analyze these financial transactions and provide key insights: {transaction_summary}"}]
+                    system=narrative_system,
+                    messages=[{"role": "user", "content": narrative_user}],
                 )
 
                 insights = response.content[0].text
+                narrative_stop_reason = getattr(response, 'stop_reason', None)
                 self.service_status.record_success()
                 self._log_service_status("generate_insights")
 
@@ -205,12 +218,14 @@ class FinancialInsightsGenerator:
                 logger.error(f"Unexpected error generating insights: {str(e)}")
                 self.service_status.record_error(e)
                 insights = "AI insights currently unavailable. Using basic analysis."
+                narrative_stop_reason = None
 
             return {
                 'success': True,
                 'insights': insights,
                 'generated_at': datetime.now().isoformat(),
                 'analysis_type': 'ai_powered',
+                'narrative_stop_reason': narrative_stop_reason,
                 'statement_analysis': statement_analysis,
                 'service_status': {
                     'error_count': self.service_status.error_count,
@@ -238,24 +253,49 @@ class FinancialInsightsGenerator:
         statement_block = format_statement_analysis_for_prompt(
             analyze_statement_transactions(transactions))
 
-        total_income = sum(t['amount'] for t in transactions if t['amount'] > 0)
-        total_expenses = sum(abs(t['amount']) for t in transactions if t['amount'] < 0)
+        income_category = 'Income'
+        expense_category = 'Expenses'
+
+        def _category_name(raw: object) -> str:
+            return str(raw or 'Uncategorized').strip() or 'Uncategorized'
+
+        total_income = sum(
+            float(t['amount']) for t in transactions
+            if _category_name(t.get('category')) == income_category
+        )
+        total_expenses = sum(
+            -float(t['amount']) for t in transactions
+            if _category_name(t.get('category')) == expense_category
+        )
         transaction_count = len(transactions)
 
-        # Ledger category breakdown (may still be mostly bank accounts until coded)
+        # Ledger category breakdown — same rules as the header totals above.
         categories = {}
         for t in transactions:
-            category = t.get('category', 'Uncategorized')
+            category = _category_name(t.get('category'))
+            amount = float(t['amount'])
             if category not in categories:
-                categories[category] = {'count': 0, 'total': 0}
+                categories[category] = {'count': 0, 'total': 0.0}
             categories[category]['count'] += 1
-            categories[category]['total'] += abs(t['amount'])
+            if category == income_category:
+                categories[category]['total'] += amount
+            elif category == expense_category:
+                categories[category]['total'] += -amount
+            else:
+                categories[category]['total'] += abs(amount)
+
+        buckets = deposit_buckets_from_rows(transactions)
+        bridge_block = format_income_bridge_for_prompt(
+            ledger_income=total_income,
+            buckets=buckets,
+        )
 
         summary = (
             f"Financial Summary:\n"
             f"Total Income: R{total_income:,.2f}\n"
             f"Total Expenses: R{total_expenses:,.2f}\n"
             f"Transaction Count: {transaction_count}\n\n"
+            f"{bridge_block}\n"
             f"{statement_block}\n\n"
             f"Ledger category breakdown:\n"
         )
@@ -282,6 +322,7 @@ class FinancialInsightsGenerator:
                     'insights': "No transactions to analyze",
                     'generated_at': datetime.now().isoformat(),
                     'analysis_type': 'basic',
+                    'narrative_stop_reason': None,
                     'error': error,
                     'service_status': {
                         'error_count': self.service_status.error_count,
@@ -325,6 +366,7 @@ class FinancialInsightsGenerator:
                     'insights': insights,
                     'generated_at': datetime.now().isoformat(),
                     'analysis_type': 'basic',
+                    'narrative_stop_reason': None,
                     'error': error,
                     'service_status': {
                         'error_count': self.service_status.error_count,
@@ -342,6 +384,7 @@ class FinancialInsightsGenerator:
                     'success': False,
                     'error': "Invalid transaction data format",
                     'analysis_type': 'error',
+                    'narrative_stop_reason': None,
                     'service_status': {
                         'error_count': self.service_status.error_count,
                         'last_error': self.service_status.last_error
@@ -355,6 +398,7 @@ class FinancialInsightsGenerator:
                 'error': str(e),
                 'generated_at': datetime.now().isoformat(),
                 'analysis_type': 'error',
+                'narrative_stop_reason': None,
                 'service_status': {
                     'error_count': self.service_status.error_count,
                     'last_error': self.service_status.last_error

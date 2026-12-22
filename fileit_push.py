@@ -104,10 +104,14 @@ def file_trial_balance(ref: str, *, filename: str, content: bytes, ctx, key: str
         raise _Refused("This client is not linked to a FileIt folder on the "
                        "Practice Club roster. Link the client to FileIt in My "
                        "Practice first.")
+    from models import CompanySettings
+
+    period_end_inclusive = CompanySettings.financial_year_period_end_inclusive(
+        ctx.end_date)
     metadata = {
         "type": "trial_balance",
         "period_start": ctx.start_date.strftime("%Y-%m-%d"),
-        "period_end": ctx.end_date.strftime("%Y-%m-%d"),
+        "period_end": period_end_inclusive.strftime("%Y-%m-%d"),
         "row_count": len(ctx.rows),
     }
     try:
@@ -139,17 +143,19 @@ def send_trial_balance():
         flash("Open a client first, then file their trial balance in FileIt.", "info")
         return redirect(url_for("main.dashboard"))
 
-    from models import CompanySettings
     from reports import tb_approval
     from reports.routes import BadPeriodError, _period_query_string, _requested_period
     from reports.trial_balance_service import (build_booksxperts_trial_balance_xlsx,
                                                export_filename, load_trial_balance)
+    from models import CompanySettings
+    from services.company_settings_access import (
+        CompanySettingsRequired,
+        require_company_settings,
+    )
     back = url_for("reports.trial_balance", **_period_query_string())
     ref = fileit_pull.workspace_ref()
     try:
-        settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if settings is None:
-            raise _Refused("Please configure company settings first.")
+        settings = require_company_settings(current_user.id)
         ctx = load_trial_balance(current_user.id, **_requested_period(current_user.id))
         if not ctx.rows:
             raise _Refused("There is no trial balance to file for this period yet.")
@@ -164,7 +170,7 @@ def send_trial_balance():
         key = idempotency_key(ref, current_user.id, ctx)
         outcome = file_trial_balance(ref, filename=filename, content=content,
                                      ctx=ctx, key=key)
-    except (_Refused, BadPeriodError) as exc:
+    except (_Refused, BadPeriodError, CompanySettingsRequired) as exc:
         _audit("refused", ref, f"reason={exc}")
         flash(str(exc), "error")
         return redirect(back)

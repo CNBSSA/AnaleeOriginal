@@ -40,6 +40,19 @@ MAX_BATCHES = 80
 _FLAG = 'ANALEE_AUTOPROCESS_ON_IMPORT'
 
 
+def user_autoprocess_on_import_enabled(user_id: int) -> bool:
+    """Per-user opt-in (Work #11287). NULL or missing column reads as OFF."""
+    try:
+        from models import User
+        user = User.query.get(user_id)
+        if user is None:
+            return False
+        return bool(user.autoprocess_on_import)
+    except Exception:
+        logger.exception("Could not read autoprocess_on_import for user %s", user_id)
+        return False
+
+
 def autoprocess_enabled() -> bool:
     """OFF unless explicitly switched on (Festus, 2026-09-07).
 
@@ -106,6 +119,13 @@ def schedule_file_autoprocess(app, file_id: int, user_id: int) -> bool:
     if not autoprocess_enabled():
         logger.info("Auto-process on import is disabled (%s)", _FLAG)
         return False
+    with app.app_context():
+        if not user_autoprocess_on_import_enabled(user_id):
+            logger.info(
+                "Auto-process on import is off for user %s (per-user switch)",
+                user_id,
+            )
+            return False
     try:
         thread = threading.Thread(
             target=run_file_autoprocess,

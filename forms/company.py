@@ -2,7 +2,7 @@
 Forms for company settings management
 """
 from flask_wtf import FlaskForm
-from wtforms import StringField, TextAreaField, SelectField, SubmitField
+from wtforms import StringField, TextAreaField, SelectField, SubmitField, BooleanField
 from wtforms.validators import DataRequired, Length, Optional
 
 class CompanySettingsForm(FlaskForm):
@@ -24,5 +24,8 @@ class CompanySettingsForm(FlaskForm):
         'Entity Type',
         coerce=int,
         validators=[DataRequired()],
+    )
+    autoprocess_on_import = BooleanField(
+        'Auto-process statements on import',
     )
     submit = SubmitField('Save Settings')

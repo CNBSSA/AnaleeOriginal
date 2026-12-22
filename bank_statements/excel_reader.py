@@ -10,6 +10,7 @@ import pandas as pd
 
 from services.extraction_junk_filter import filter_normalized_rows
 from .format_detector import find_header_row, normalize_bank_statement_dataframe
+from .skip_reporting import processing_notes_from_skips
 
 _CSV_DELIMITERS = (',', ';', '\t', '|')
 
@@ -79,10 +80,7 @@ class BankStatementExcelReader:
             logger.info('Raw sheet shape: %s', raw_df.shape)
             df, skipped = normalize_bank_statement_dataframe(raw_df, collect_skips=True)
             self.last_rows_skipped = skipped
-            self.last_processing_notes = [
-                f"Skipped row ({item.get('reason', 'invalid')}): {item.get('reason', 'invalid')}"
-                for item in skipped
-            ]
+            self.last_processing_notes = processing_notes_from_skips(skipped)
             filtered_rows, dropped, flagged = filter_normalized_rows(
                 df.to_dict('records'),
             )

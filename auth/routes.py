@@ -120,10 +120,18 @@ def login():
         # reset", "check your email" — had its message destroyed by this line
         # before the page rendered, so the user saw silence. The clear keeps
         # doing its job; the messages now survive it. (QA audit, 2026-09-04.)
+        # Session-fixation hygiene without invalidating the CSRF token already on
+        # the login form (Work #11002). A bare clear() mints a new csrf_token on
+        # the next render while the browser still holds the old hidden field — or
+        # a second GET/login prefetch rotates the session before the first POST.
+        # CSRF checks stay strict; we only preserve the token already in flight.
         _pending_flashes = session.get('_flashes')
+        _csrf_token = session.get('csrf_token')
         session.clear()
         if _pending_flashes:
             session['_flashes'] = _pending_flashes
+        if _csrf_token:
+            session['csrf_token'] = _csrf_token
 
         # If user is already authenticated, redirect appropriately
         if current_user.is_authenticated and not current_user.is_deleted:
@@ -173,6 +181,9 @@ def login():
             # Login successful
             login_throttle.record_success(submitted_email)
             login_user(user, remember=form.remember_me.data)
+            # Work #11002 fix-up: do not carry a pre-login (possibly planted)
+            # csrf_token into the authenticated session.
+            session.pop('csrf_token', None)
             logger.info("User user_id=%s logged in successfully", user.id)
 
             # Honour ?next= (Flask-Login puts the page the user was bounced

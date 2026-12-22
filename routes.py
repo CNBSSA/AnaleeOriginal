@@ -55,6 +55,11 @@ from services.entity_chart_schema import (
     ensure_entity_chart_schema,
     prepare_subscriber_chart_access,
 )
+from services.company_settings_access import (
+    configuration_error_message,
+    configuration_redirect,
+    require_company_settings,
+)
 from ai_insights import FinancialInsightsGenerator
 from maintenance_monitor import MaintenanceMonitor
 from alert_system import AlertSystem
@@ -225,6 +230,7 @@ def dashboard():
     return render_template('dashboard.html',
         total_income=total_income,
         total_expenses=total_expenses,
+        dashboard_tb_totals_available=tb_metrics.get('ctx') is not None,
         monthly_labels=monthly_labels,
         monthly_income=[float(v) for v in monthly_income],
         monthly_expenses=[float(v) for v in monthly_expenses],
@@ -237,7 +243,77 @@ def dashboard():
         current_year=selected_fy,
         fy_start=fy_start,
         fy_end_date=fy_end_date,
+        company_name=company_settings.company_name if company_settings else '',
     )
+
+
+def _settings_page_context(user_id, form_values=None, form_error=None):
+    from utils.chart_form_choices import CHART_CATEGORIES, CHART_SUBCATEGORIES
+    return {
+        'accounts': Account.query.filter_by(user_id=user_id, is_active=True).all(),
+        'chart_categories': CHART_CATEGORIES,
+        'chart_subcategories': CHART_SUBCATEGORIES,
+        'form_values': form_values or {},
+        'form_error': form_error,
+    }
+
+
+def _duplicate_chart_link_message(link: str) -> str:
+    return (
+        f'An account with link {link} already exists on your chart of accounts. '
+        'Choose a different link, or click Edit on that account in the list below '
+        'to change its name or category.'
+    )
+
+
+@main.route('/company/switch/<int:target_user_id>', methods=['POST'])
+@login_required
+def company_switch(target_user_id):
+    """Switch company/workspace within existing entitlements only (Work #11006)."""
+    from services.company_switcher import perform_company_switch
+    return perform_company_switch(target_user_id)
+
+
+@main.route('/profile', methods=['GET', 'POST'])
+@login_required
+def user_profile():
+    """Own-profile preferences and read-only identity (Work #11018)."""
+    from forms.profile import UserProfileForm
+    from services.user_profile import (
+        apply_profile_preferences,
+        identity_fields_unchanged,
+        profile_display,
+    )
+
+    user = db.session.get(User, current_user.id)
+    if user is None or user.is_deleted:
+        flash('Profile is not available for this session.', 'error')
+        return redirect(url_for('main.dashboard'))
+
+    form = UserProfileForm()
+    if request.method == 'POST':
+        if not identity_fields_unchanged(user, request.form):
+            flash(
+                'Account identity and status cannot be changed on this page.',
+                'error',
+            )
+            return redirect(url_for('main.user_profile'))
+        if form.validate_on_submit():
+            apply_profile_preferences(
+                autoprocess_on_import=bool(form.autoprocess_on_import.data),
+            )
+            flash('Profile updated.', 'success')
+            return redirect(url_for('main.user_profile'))
+        flash('Nothing was saved. Please try again.', 'error')
+
+    form.autoprocess_on_import.data = bool(user.autoprocess_on_import)
+    prof = profile_display(user)
+    return render_template(
+        'profile.html',
+        form=form,
+        profile=prof,
+    )
+
 
 @main.route('/settings', methods=['GET', 'POST'])
 @login_required
@@ -260,8 +336,20 @@ def settings():
                 'sub_category': request.form.get('sub_category', ''),
                 'account_code': request.form.get('account_code', ''),
             }
+            link = (form_values['link'] or '').strip()
+            form_values['link'] = link
+            if Account.query.filter_by(
+                    user_id=current_user.id, link=link).first():
+                msg = _duplicate_chart_link_message(link)
+                flash(msg, 'error')
+                return render_template(
+                    'settings.html',
+                    **_settings_page_context(
+                        current_user.id, form_values, form_error=msg),
+                ), 200
+
             account = Account(
-                link=form_values['link'],
+                link=link,
                 name=form_values['name'],
                 category=form_values['category'],
                 sub_category=form_values.get('sub_category', ''),
@@ -276,21 +364,12 @@ def settings():
                 form_values = {}
             except IntegrityError:
                 db.session.rollback()
-                flash(
-                    f"An account with link {form_values['link']} already exists",
-                    'error',
-                )
-                accounts = Account.query.filter_by(
-                    user_id=current_user.id,
-                    is_active=True
-                ).all()
-                from utils.chart_form_choices import CHART_CATEGORIES, CHART_SUBCATEGORIES
+                msg = _duplicate_chart_link_message(link)
+                flash(msg, 'error')
                 return render_template(
                     'settings.html',
-                    accounts=accounts,
-                    chart_categories=CHART_CATEGORIES,
-                    chart_subcategories=CHART_SUBCATEGORIES,
-                    form_values=form_values,
+                    **_settings_page_context(
+                        current_user.id, form_values, form_error=msg),
                 ), 200
 
         # Auto-provision when user has an entity but no accounts yet (post-deploy).
@@ -305,18 +384,9 @@ def settings():
                     )
                     db.session.rollback()
 
-        accounts = Account.query.filter_by(
-            user_id=current_user.id,
-            is_active=True
-        ).all()
-
-        from utils.chart_form_choices import CHART_CATEGORIES, CHART_SUBCATEGORIES
         return render_template(
             'settings.html',
-            accounts=accounts,
-            chart_categories=CHART_CATEGORIES,
-            chart_subcategories=CHART_SUBCATEGORIES,
-            form_values=form_values,
+            **_settings_page_context(current_user.id, form_values),
         )
     except Exception as e:
         logger.exception('Error in settings route: %s', e)
@@ -359,6 +429,12 @@ def _display_optional_company_value(value):
 def company_settings():
     """Handle company settings with CSRF protection"""
     try:
+        if not prepare_subscriber_chart_access():
+            flash(
+                'Chart of accounts is temporarily unavailable. '
+                'If this persists, contact support.',
+                'warning',
+            )
         ensure_company_settings_schema()
         ensure_entity_chart_schema()
         seed_entities()
@@ -391,6 +467,7 @@ def company_settings():
                 settings.vat_number = (form.vat_number.data or '').strip()
                 settings.address = (form.address.data or '').strip()
                 settings.financial_year_end = int(form.financial_year_end.data)
+                current_user.autoprocess_on_import = bool(form.autoprocess_on_import.data)
                 db.session.flush()
 
                 added, chart_rebuilt = apply_entity_change(current_user.id, new_entity_id)
@@ -407,9 +484,8 @@ def company_settings():
                     )
                 else:
                     flash('Company settings updated.', 'success')
-                flash('Next: add a bank statement under Bank Statements or '
-                      'Import PDF Statement.', 'info')
-                return redirect(url_for('main.company_settings'))
+                flash('Next: upload a bank statement (CSV or Excel).', 'info')
+                return redirect(url_for('bank_statements.upload'))
 
             except EntityChangeBlocked as exc:
                 flash(str(exc), 'error')
@@ -441,6 +517,11 @@ def company_settings():
                 form.financial_year_end.data = str(settings.financial_year_end)
             if settings.entity_id:
                 form.entity_id.data = settings.entity_id
+
+        fresh_user = User.query.get(current_user.id)
+        form.autoprocess_on_import.data = bool(
+            fresh_user and fresh_user.autoprocess_on_import
+        )
 
         months = [
             (1, 'January'), (2, 'February'), (3, 'March'),
@@ -611,7 +692,8 @@ def _save_accountant_explanation(transaction, text):
         if (transaction.explanation_source or '') in CLIENT_SOURCES:
             return False, 'client_locked'
         transaction.explanation = ''
-        transaction.explanation_source = None
+        # Column is NOT NULL (models.Transaction default ''); None → 500 on commit.
+        transaction.explanation_source = ''
         return True, 'cleared'
     return save_explanation(transaction, text, SOURCE_ACCOUNTANT)
 
@@ -1130,10 +1212,13 @@ def predict_account_route():
 def financial_insights():
     """Financial insights view showing detailed analysis"""
     try:
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
@@ -1150,7 +1235,9 @@ def financial_insights():
         insights_generator = FinancialInsightsGenerator()
 
         # Get AI-generated insights if available
-        financial_advice = session.get('financial_advice', {
+        from utils.insights_display import sanitize_financial_advice_for_display
+
+        financial_advice = sanitize_financial_advice_for_display(session.get('financial_advice', {
             'key_insights': [],
             'risk_factors': [],
             'optimization_opportunities': [],
@@ -1162,7 +1249,7 @@ def financial_insights():
                 'key_drivers': [],
                 'improvement_suggestions': []
                     }
-        })
+        }))
 
         return render_template('financial_insights.html',
                              transactions=transactions,
@@ -1181,10 +1268,13 @@ def generate_insights():
     """Generate AI-powered financial insights"""
     try:
         # Get transactions for the current financial year
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            flash('Please configure company settings first.')
-            return redirect(url_for('main.company_settings'))
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            bounced = configuration_redirect(exc)
+            if bounced:
+                return bounced
+            raise
 
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
@@ -1209,6 +1299,7 @@ def generate_insights():
             'amount': float(t.amount),
             'category': t.account.category if t.account else 'Uncategorized',
             'account_name': t.account.name if t.account else '',
+            'account_link': t.account.link if t.account else '',
         } for t in transactions]
 
         statement_analysis = analyze_statement_transactions(transaction_data)
@@ -1222,17 +1313,17 @@ def generate_insights():
         insights = insights_generator.generate_insights(transaction_data)
 
         if insights.get('success'):
-            # Parse AI response and structure it
-            financial_advice = {
-                'key_insights': _parse_insights(insights['insights']),
-                'risk_factors': _extract_risk_factors(insights['insights']),
-                'optimization_opportunities': _extract_opportunities(insights['insights']),
-                'strategic_recommendations': _extract_recommendations(insights['insights']),
-                'statement_analysis': insights.get('statement_analysis') or statement_analysis,
-                'analysis_type': insights.get('analysis_type', 'ai_powered'),
-                'cash_flow_analysis': cash_flow_analysis_from_statement(
-                    transaction_data, statement_analysis),
-            }
+            from utils.insights_contract import assemble_financial_insights_payload
+
+            gen_stmt = insights.get('statement_analysis')
+            merged_stmt = gen_stmt if gen_stmt is not None else statement_analysis
+            financial_advice = assemble_financial_insights_payload(
+                insights,
+                statement_analysis=merged_stmt,
+                cash_flow_analysis=cash_flow_analysis_from_statement(
+                    transaction_data, merged_stmt),
+                for_api=False,
+            )
             session['financial_advice'] = financial_advice
             flash('Financial insights generated successfully', 'success')
         else:
@@ -1246,17 +1337,22 @@ def generate_insights():
         return redirect(url_for('main.financial_insights'))
 
 def _parse_insights(insights_text):
-    """Return the AI insights text for display."""
+    """Return Key Insights display text via the §3 contract parser (embedder tests)."""
+    from utils.insights_contract import parse_financial_insights_contract, _sanitize_key_from_bullets
+
     try:
         if not insights_text:
             return "No insights available."
-        return insights_text
+        parsed = parse_financial_insights_contract(insights_text)
+        return _sanitize_key_from_bullets(parsed['sections'].get('key_insights') or [])
     except Exception as e:
         logger.error(f"Error parsing insights: {str(e)}")
         return "Unable to parse insights."
 
 def _extract_risk_factors(insights_text):
     """Extract risk factor bullet points from AI insights text."""
+    from utils.insights_display import plain_insights_list, plain_insights_text
+
     try:
         if not insights_text:
             return []
@@ -1272,12 +1368,16 @@ def _extract_risk_factors(insights_text):
                 risk_factors.append(line.lstrip('-•*· '))
             elif in_risk_section and line and not line.startswith(('-', '•', '*', '·')):
                 in_risk_section = False
-        return risk_factors if risk_factors else [insights_text[:200]] if insights_text else []
+        if risk_factors:
+            return plain_insights_list(risk_factors)
+        return []
     except Exception:
         return []
 
 def _extract_opportunities(insights_text):
     """Extract optimization opportunity bullet points from AI insights text."""
+    from utils.insights_display import plain_insights_list
+
     try:
         if not insights_text:
             return []
@@ -1293,12 +1393,14 @@ def _extract_opportunities(insights_text):
                 opportunities.append(line.lstrip('-•*· '))
             elif in_opp_section and line and not line.startswith(('-', '•', '*', '·')):
                 in_opp_section = False
-        return opportunities if opportunities else []
+        return plain_insights_list(opportunities) if opportunities else []
     except Exception:
         return []
 
 def _extract_recommendations(insights_text):
     """Extract strategic recommendation bullet points from AI insights text."""
+    from utils.insights_display import plain_insights_list
+
     try:
         if not insights_text:
             return []
@@ -1314,7 +1416,7 @@ def _extract_recommendations(insights_text):
                 recommendations.append(line.lstrip('-•*· '))
             elif in_rec_section and line and not line.startswith(('-', '•', '*', '·')):
                 in_rec_section = False
-        return recommendations if recommendations else []
+        return plain_insights_list(recommendations) if recommendations else []
     except Exception:
         return []
 
@@ -1705,10 +1807,13 @@ def process_transaction_rows(df, uploaded_file, user):
 def generate_insights_api():
     try:
         # Get transactions for the current financial year
-        company_settings = CompanySettings.query.filter_by(user_id=current_user.id).first()
-        if not company_settings:
-            return jsonify({'error': 'Please configure company settings first.'}), 400
-            
+        try:
+            company_settings = require_company_settings(current_user.id)
+        except ValueError as exc:
+            if configuration_error_message(exc):
+                return jsonify({'error': 'Please configure company settings first.'}), 400
+            raise
+
         from models import transaction_in_financial_period
         from services.workspace_fy import current_financial_year_period
 
@@ -1732,12 +1837,25 @@ def generate_insights_api():
         
         # Generate insights using AI
         insights_generator = FinancialInsightsGenerator()
-        insights = insights_generator.generate_insights(transaction_data)
-        
-        return jsonify({
+        from services.statement_insights import analyze_statement_transactions
+        from utils.insights_contract import assemble_financial_insights_payload
+        from utils.insights_display import sanitize_generate_insights_api_payload
+
+        generator_dict = insights_generator.generate_insights(transaction_data)
+        route_stmt = analyze_statement_transactions(transaction_data)
+        gen_stmt = generator_dict.get('statement_analysis')
+        merged_stmt = gen_stmt if gen_stmt is not None else route_stmt
+        if generator_dict.get('success'):
+            assembled = assemble_financial_insights_payload(
+                generator_dict, statement_analysis=merged_stmt, for_api=True)
+            insights_body = {**generator_dict, **assembled}
+        else:
+            insights_body = generator_dict
+
+        return jsonify(sanitize_generate_insights_api_payload({
             'transactions': transaction_data,
-            'insights': insights
-        })
+            'insights': insights_body,
+        }))
         
     except Exception as e:
         logger.error(f"Error generating AI insights: {str(e)}")
