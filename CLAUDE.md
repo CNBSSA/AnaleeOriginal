@@ -911,6 +911,32 @@ is proven by a mutation that makes its test fail).
 
 **THE ENGINE IS RE-FROZEN.**
 
+### Scoped re-open + re-freeze record (Chairman's Option A, 21 Dec 2026; built 22 Dec) — FINANCIAL INSIGHTS CONTRACT AND HONESTY (Work #11377)
+
+The Chairman adopted Option A on 21 Dec 2026, as recorded by Keith Modise (GM)
+in the build dispatch (work-orders #851, comment 7948676659). The named re-open
+is the plan's §10.1.3, for this order only.
+
+**What changed inside `ai_insights.py`** (only `generate_insights`, its
+narrative `messages.create` call and the fallback returns): a four-section
+prompt; `narrative_stop_reason` returned on every path; the description read
+with `.get`. Output ceilings (300/500) and call count are unchanged, and no
+`temperature` is sent.
+
+**Outside it:** `utils/insights_contract.py` (new: section parser, completeness
+and badge), `utils/insights_display.py`, `routes.py` (page and API use the
+contract; the first-200-characters fallback is gone) and
+`templates/financial_insights.html` (badges and banners).
+
+**Untouched:** `predictive_features.py`, `ai_utils.py`, the analysis services,
+the chart seed and rules, `reports/trial_balance_service.py`.
+`protected_assets.py --check` is clean and no re-lock was needed.
+
+Tests: `tests/test_wo11377_insights_truncation.py`. Merged as AnaleeOriginal#229
+(`9f397dfe`) on Keith's merge word 7955319377 after Ezra's Gate 2 (7954970644).
+
+**THE ENGINE IS RE-FROZEN.**
+
 ---
 
 ## PROTECTED ASSETS — FROZEN (do not touch without Festus's explicit approval)
