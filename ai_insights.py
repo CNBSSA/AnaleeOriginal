@@ -184,11 +184,9 @@ class FinancialInsightsGenerator:
                 if self.env == 'production':
                     # Production: More conservative token usage and caching
                     max_tokens = 300
-                    temperature = 0.5
                 else:
                     # Development: More experimental
                     max_tokens = 500
-                    temperature = 0.7
 
                 narrative_system = (
                     "You are a financial analyst. Amounts are South African rand (R). "
@@ -203,7 +201,6 @@ class FinancialInsightsGenerator:
                 response = self.client.messages.create(
                     model=CLAUDE_MODEL,
                     max_tokens=max_tokens,
-                    temperature=temperature,
                     system=narrative_system,
                     messages=[{"role": "user", "content": narrative_user}],
                 )

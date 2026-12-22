@@ -38,15 +38,31 @@ def _display():
 _BULLET_RE = re.compile(r'^\s*[-*+·•]\s+(.+)$')
 _NUMBERED_RE = re.compile(r'^\s*\d+[\.)]\s+(.+)$')
 _ATX_RE = re.compile(r'^\s{0,3}#{1,6}\s+(.+)$')
+_HRULE_RE = re.compile(r'^(\*{3,}|-{3,}|_{3,})$')
+
+
+def _title_text_from_header_line(line: str) -> str:
+    stripped = line.strip()
+    m = _ATX_RE.match(stripped)
+    text = (m.group(1) if m else stripped).strip()
+    if text.startswith('**') and text.endswith('**') and len(text) > 4:
+        text = text[2:-2].strip()
+    elif not m and stripped.startswith('**') and stripped.endswith('**'):
+        text = stripped[2:-2].strip()
+    text = re.sub(r'^\d+\.\s+', '', text).strip()
+    if text.endswith(':'):
+        text = text[:-1].strip()
+    text = re.sub(r'\s+#+\s*$', '', text).strip()
+    return text
 
 
 def _normalize_title(line: str) -> Optional[str]:
     stripped = line.strip()
     if not stripped:
         return None
-    m = _ATX_RE.match(stripped)
-    text = (m.group(1) if m else stripped).strip()
-    text = re.sub(r'\s+#+\s*$', '', text).strip()
+    text = _title_text_from_header_line(line)
+    if not text:
+        return None
     return TITLE_TO_KEY.get(text.lower())
 
 
@@ -65,6 +81,9 @@ def _extract_section_lines(body: str) -> Tuple[List[str], bool, bool]:
     while idx < len(lines):
         stripped = lines[idx].strip()
         if not stripped:
+            idx += 1
+            continue
+        if _HRULE_RE.match(stripped):
             idx += 1
             continue
         if (
@@ -102,16 +121,21 @@ def _extract_section_lines(body: str) -> Tuple[List[str], bool, bool]:
         bullet = _BULLET_RE.match(stripped)
         if bullet:
             had_list_markers = True
-            items.append(bullet.group(1).strip())
+            body = bullet.group(1).strip()
+            if body:
+                items.append(body)
             idx += 1
             continue
         numbered = _NUMBERED_RE.match(stripped)
         if numbered:
             had_list_markers = True
-            items.append(numbered.group(1).strip())
+            body = numbered.group(1).strip()
+            if body:
+                items.append(body)
             idx += 1
             continue
-        items.append(stripped)
+        if stripped:
+            items.append(stripped)
         idx += 1
     return items, has_table_data, had_list_markers
 

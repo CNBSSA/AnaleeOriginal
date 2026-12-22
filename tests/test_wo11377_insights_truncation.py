@@ -94,6 +94,30 @@ def _banner_state(html: str) -> tuple[bool, bool]:
 # --- §9.1 contract parser ---
 
 
+def test_wo11377_cure1_parser_horizontal_rules_yield_no_empty_bullets():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        'Key Insights\n- Net cash stable\n\n'
+        '---\n\n'
+        'Risk Factors\n- Liquidity adequate\n\n'
+        '---\n\n'
+        'Optimization Opportunities\n- Reduce recurring fees\n\n'
+        '---\n\n'
+        'Strategic Recommendations\n- Review major suppliers quarterly\n'
+    )
+    parsed = parse_financial_insights_contract(raw)
+    for key in (
+        'key_insights',
+        'risk_factors',
+        'optimization_opportunities',
+        'strategic_recommendations',
+    ):
+        for line in parsed['sections'][key]:
+            assert line.strip(), f'empty bullet in {key}: {line!r}'
+            assert line.strip() != '---'
+
+
 def test_wo11377_contract_parser_success_four_sections():
     from utils.insights_contract import parse_financial_insights_contract
 
@@ -374,6 +398,312 @@ def test_wo11377_no_risk_first_200_chars_fallback():
     src = Path('routes.py').read_text(encoding='utf-8')
     assert 'insights_text[:200]' not in src
     assert '[:200]' not in src.split('def _extract_risk_factors')[1].split('def _extract_opportunities')[0]
+
+
+FOUR_SECTION_SYSTEM_MARK = 'exactly four sections using these display titles as headers'
+
+
+def _cure2_stub_narrative_response(*, stop_reason: str, text: str):
+    block = mock.MagicMock()
+    block.text = text
+    response = mock.MagicMock()
+    response.content = [block]
+    response.stop_reason = stop_reason
+    return response
+
+
+def _cure2_stub_client_factory(create_calls, *, stop_reason: str = 'max_tokens'):
+    client = mock.MagicMock()
+
+    def _create(**kwargs):
+        create_calls.append(kwargs)
+        return _cure2_stub_narrative_response(
+            stop_reason=stop_reason,
+            text=_contract_text(),
+        )
+
+    client.messages.create = _create
+    return client
+
+
+def _cure2_run_real_generate_insights(monkeypatch, *, stop_reason: str = 'max_tokens'):
+    import ai_insights as mod
+    from ai_insights import FinancialInsightsGenerator
+
+    create_calls = []
+
+    monkeypatch.setattr(mod, 'categorize_transaction', lambda _desc: (None, 0, 'ok'))
+    monkeypatch.setattr(
+        mod,
+        'get_openai_client',
+        lambda: _cure2_stub_client_factory(create_calls, stop_reason=stop_reason),
+    )
+
+    gen = FinancialInsightsGenerator()
+    txs = [{'date': '2026-01-01', 'description': 'Rent', 'amount': -100.0, 'category': 'Expenses'}]
+    out = gen.generate_insights(txs)
+    return out, create_calls
+
+
+def _cure2_assert_max_tokens_incomplete(out, create_calls):
+    from utils.insights_contract import assemble_financial_insights_payload
+
+    assert out.get('narrative_stop_reason') == 'max_tokens'
+    system = (create_calls[0].get('system') or '')
+    assert FOUR_SECTION_SYSTEM_MARK in system
+    assert 'Key Insights; Risk Factors' in system
+    assembled = assemble_financial_insights_payload(
+        out,
+        statement_analysis=RIVERSIDE_STMT,
+        for_api=True,
+    )
+    assert assembled['narrative_complete'] is False
+    assert assembled['insights_badge'] == 'ai_incomplete'
+
+
+def test_wo11377_cure2_generate_insights_pins_max_tokens_stop_reason_and_prompt(monkeypatch):
+    out, calls = _cure2_run_real_generate_insights(monkeypatch)
+    _cure2_assert_max_tokens_incomplete(out, calls)
+
+
+def test_wo11377_cure2_mutation_stop_reason_end_turn_constant_red(monkeypatch):
+    import ai_insights as mod
+    from ai_insights import FinancialInsightsGenerator
+
+    out, create_calls = _cure2_run_real_generate_insights(monkeypatch)
+    out['narrative_stop_reason'] = 'end_turn'
+    with pytest.raises(AssertionError):
+        _cure2_assert_max_tokens_incomplete(out, create_calls)
+
+
+def test_wo11377_cure2_mutation_system_prompt_x_red(monkeypatch):
+    import ai_insights as mod
+    from ai_insights import FinancialInsightsGenerator
+
+    create_calls = []
+
+    def _create(**kwargs):
+        kwargs = {**kwargs, 'system': 'x'}
+        create_calls.append(kwargs)
+        return _cure2_stub_narrative_response(stop_reason='max_tokens', text=_contract_text())
+
+    client = mock.MagicMock()
+    client.messages.create = _create
+
+    monkeypatch.setattr(mod, 'categorize_transaction', lambda _d: (None, 0, 'ok'))
+    monkeypatch.setattr(mod, 'get_openai_client', lambda: client)
+    out = FinancialInsightsGenerator().generate_insights([{'date': '2026-01-01', 'amount': 1.0}])
+    with pytest.raises(AssertionError):
+        _cure2_assert_max_tokens_incomplete(out, create_calls)
+
+
+def test_wo11377_cure3_narrative_messages_create_has_no_temperature_kwarg():
+    from pathlib import Path
+
+    src = Path('ai_insights.py').read_text(encoding='utf-8')
+    gen_block = src.split('def generate_insights(self, transactions')[1].split(
+        'def _prepare_transaction_summary'
+    )[0]
+    assert 'temperature=' not in gen_block
+
+
+def test_wo11377_cure4_header_bold_wrapped_form():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        '**Key Insights**\n- One\n\n'
+        '**Risk Factors**\n- Two\n\n'
+        '**Optimization Opportunities**\n- Three\n\n'
+        '**Strategic Recommendations**\n- Four\n'
+    )
+    parsed = parse_financial_insights_contract(raw)
+    assert parsed['sections']['key_insights'] == ['One']
+    assert parsed['sections']['strategic_recommendations'] == ['Four']
+
+
+def test_wo11377_cure4_header_atx_trailing_colon_form():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        '## Key Insights:\n- One\n\n'
+        '## Risk Factors:\n- Two\n\n'
+        '## Optimization Opportunities:\n- Three\n\n'
+        '## Strategic Recommendations:\n- Four\n'
+    )
+    parsed = parse_financial_insights_contract(raw)
+    assert parsed['sections']['risk_factors'] == ['Two']
+
+
+def test_wo11377_cure4_header_numbered_atx_form():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        '## 1. Key Insights\n- One\n\n'
+        '## 2. Risk Factors\n- Two\n\n'
+        '## 3. Optimization Opportunities\n- Three\n\n'
+        '## 4. Strategic Recommendations\n- Four\n'
+    )
+    parsed = parse_financial_insights_contract(raw)
+    assert parsed['sections']['optimization_opportunities'] == ['Three']
+
+
+def test_wo11377_cure5_categorize_get_description_missing_key_no_keyerror(monkeypatch):
+    captured = []
+    import ai_insights as mod
+    from ai_insights import FinancialInsightsGenerator
+
+    def capture_cat(desc):
+        captured.append(desc)
+        return None, 0, 'ok'
+
+    client = mock.MagicMock()
+    client.messages.create = lambda **_kwargs: _cure2_stub_narrative_response(
+        stop_reason='end_turn',
+        text=_contract_text(),
+    )
+
+    monkeypatch.setattr(mod, 'categorize_transaction', capture_cat)
+    monkeypatch.setattr(mod, 'get_openai_client', lambda: client)
+    out = FinancialInsightsGenerator().generate_insights(
+        [{'date': '2026-01-01', 'amount': -50.0}],
+    )
+    assert out.get('success') is True
+    assert captured == ['']
+
+
+def test_wo11377_cure5_mutation_description_bracket_access_red():
+    txn = {'date': '2026-01-01', 'amount': 1.0}
+    with pytest.raises(KeyError):
+        txn['description']
+
+
+def _generator_success_no_statement():
+    return {
+        'success': True,
+        'insights': _contract_text(),
+        'analysis_type': 'ai_powered',
+        'narrative_stop_reason': 'end_turn',
+    }
+
+
+def test_wo11377_cure5_page_route_statement_fallback_when_generator_omits(canary_app):
+    from models import Transaction, db
+
+    client, uid = _login(canary_app, 'stmtfb11377@test.com')
+    with canary_app.app_context():
+        db.session.add(
+            Transaction(date=datetime(2026, 3, 1), description='IN', amount=250.0, user_id=uid)
+        )
+        db.session.commit()
+
+    with mock.patch(
+        'ai_insights.FinancialInsightsGenerator.generate_insights',
+        lambda self, transactions: _generator_success_no_statement(),
+    ):
+        client.post('/generate-insights')
+
+    with client.session_transaction() as sess:
+        stmt = (sess.get('financial_advice') or {}).get('statement_analysis')
+    assert isinstance(stmt, dict)
+    assert stmt.get('totals', {}).get('count') == 1
+
+
+def test_wo11377_cure5_mutation_page_statement_fallback_red(canary_app, monkeypatch):
+    import utils.insights_contract as contract_mod
+    from models import Transaction, db
+
+    real_assemble = contract_mod.assemble_financial_insights_payload
+
+    def evil_assemble(gen, *, statement_analysis, **kwargs):
+        return real_assemble(
+            gen,
+            statement_analysis=gen.get('statement_analysis'),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        contract_mod,
+        'assemble_financial_insights_payload',
+        evil_assemble,
+    )
+
+    client, uid = _login(canary_app, 'stmtmut11377@test.com')
+    with canary_app.app_context():
+        db.session.add(
+            Transaction(date=datetime(2026, 3, 1), description='IN', amount=250.0, user_id=uid)
+        )
+        db.session.commit()
+
+    with mock.patch(
+        'ai_insights.FinancialInsightsGenerator.generate_insights',
+        lambda self, transactions: _generator_success_no_statement(),
+    ):
+        client.post('/generate-insights')
+
+    with client.session_transaction() as sess:
+        stmt = (sess.get('financial_advice') or {}).get('statement_analysis')
+    with pytest.raises(AssertionError):
+        assert isinstance(stmt, dict) and stmt.get('totals', {}).get('count') == 1
+
+
+def test_wo11377_cure5_api_route_statement_fallback_when_generator_omits(canary_app):
+    from models import Transaction, db
+
+    client, uid = _login(canary_app, 'apistmt11377@test.com')
+    with canary_app.app_context():
+        db.session.add(
+            Transaction(date=datetime(2026, 3, 1), description='IN', amount=99.0, user_id=uid)
+        )
+        db.session.commit()
+
+    with mock.patch(
+        'ai_insights.FinancialInsightsGenerator.generate_insights',
+        lambda self, transactions: _generator_success_no_statement(),
+    ):
+        resp = client.post('/api/generate-insights', json={})
+
+    body = resp.get_json()['insights']
+    stmt = body.get('statement_analysis')
+    assert isinstance(stmt, dict)
+    assert stmt.get('totals', {}).get('count') == 1
+
+
+def test_wo11377_cure5_mutation_api_statement_fallback_red(canary_app, monkeypatch):
+    import utils.insights_contract as contract_mod
+    from models import Transaction, db
+
+    real_assemble = contract_mod.assemble_financial_insights_payload
+
+    def evil_assemble(gen, *, statement_analysis, **kwargs):
+        return real_assemble(
+            gen,
+            statement_analysis=gen.get('statement_analysis'),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        contract_mod,
+        'assemble_financial_insights_payload',
+        evil_assemble,
+    )
+
+    client, uid = _login(canary_app, 'apimut11377@test.com')
+    with canary_app.app_context():
+        db.session.add(
+            Transaction(date=datetime(2026, 3, 1), description='IN', amount=99.0, user_id=uid)
+        )
+        db.session.commit()
+
+    with mock.patch(
+        'ai_insights.FinancialInsightsGenerator.generate_insights',
+        lambda self, transactions: _generator_success_no_statement(),
+    ):
+        resp = client.post('/api/generate-insights', json={})
+
+    body = resp.get_json()['insights']
+    stmt = body.get('statement_analysis')
+    with pytest.raises(AssertionError):
+        assert isinstance(stmt, dict) and stmt.get('totals', {}).get('count') == 1
 
 
 def test_wo11377_mutation_key_is_whole_blob(monkeypatch):
