@@ -118,6 +118,73 @@ def test_wo11377_cure1_parser_horizontal_rules_yield_no_empty_bullets():
             assert line.strip() != '---'
 
 
+def _cure1_assert_no_rule_remnants(parsed, *, forbidden: tuple[str, ...]):
+    for key in (
+        'key_insights',
+        'risk_factors',
+        'optimization_opportunities',
+        'strategic_recommendations',
+    ):
+        for line in parsed['sections'][key]:
+            assert line.strip(), f'empty bullet in {key}: {line!r}'
+            for token in forbidden:
+                assert line.strip() != token, f'rule remnant in {key}: {line!r}'
+
+
+def test_wo11377_cure1_parser_spaced_horizontal_rule_dash_form():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        'Key Insights\n- Net cash stable\n\n'
+        '- - -\n\n'
+        'Risk Factors\n- Liquidity adequate\n\n'
+        '- - -\n\n'
+        'Optimization Opportunities\n- Reduce recurring fees\n\n'
+        '- - -\n\n'
+        'Strategic Recommendations\n- Review major suppliers quarterly\n'
+    )
+    _cure1_assert_no_rule_remnants(
+        parse_financial_insights_contract(raw),
+        forbidden=('- -', '- - -'),
+    )
+
+
+def test_wo11377_cure1_parser_spaced_horizontal_rule_star_form():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        'Key Insights\n- Net cash stable\n\n'
+        '* * *\n\n'
+        'Risk Factors\n- Liquidity adequate\n\n'
+        '* * *\n\n'
+        'Optimization Opportunities\n- Reduce recurring fees\n\n'
+        '* * *\n\n'
+        'Strategic Recommendations\n- Review major suppliers quarterly\n'
+    )
+    _cure1_assert_no_rule_remnants(
+        parse_financial_insights_contract(raw),
+        forbidden=('* *', '* * *'),
+    )
+
+
+def test_wo11377_cure1_parser_spaced_horizontal_rule_underscore_form():
+    from utils.insights_contract import parse_financial_insights_contract
+
+    raw = (
+        'Key Insights\n- Net cash stable\n\n'
+        '_ _ _\n\n'
+        'Risk Factors\n- Liquidity adequate\n\n'
+        '_ _ _\n\n'
+        'Optimization Opportunities\n- Reduce recurring fees\n\n'
+        '_ _ _\n\n'
+        'Strategic Recommendations\n- Review major suppliers quarterly\n'
+    )
+    _cure1_assert_no_rule_remnants(
+        parse_financial_insights_contract(raw),
+        forbidden=('_ _', '_ _ _'),
+    )
+
+
 def test_wo11377_contract_parser_success_four_sections():
     from utils.insights_contract import parse_financial_insights_contract
 

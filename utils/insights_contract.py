@@ -39,6 +39,20 @@ _BULLET_RE = re.compile(r'^\s*[-*+·•]\s+(.+)$')
 _NUMBERED_RE = re.compile(r'^\s*\d+[\.)]\s+(.+)$')
 _ATX_RE = re.compile(r'^\s{0,3}#{1,6}\s+(.+)$')
 _HRULE_RE = re.compile(r'^(\*{3,}|-{3,}|_{3,})$')
+_HRULE_CHARS = ('-', '*', '_')
+
+
+def _is_horizontal_rule_line(stripped: str) -> bool:
+    """Plain or spaced rules (e.g. ---, - - -); never treat as section content."""
+    if _HRULE_RE.match(stripped):
+        return True
+    compact = stripped.replace(' ', '')
+    if len(compact) < 3:
+        return False
+    for ch in _HRULE_CHARS:
+        if all(c == ch for c in compact):
+            return True
+    return False
 
 
 def _title_text_from_header_line(line: str) -> str:
@@ -83,7 +97,7 @@ def _extract_section_lines(body: str) -> Tuple[List[str], bool, bool]:
         if not stripped:
             idx += 1
             continue
-        if _HRULE_RE.match(stripped):
+        if _is_horizontal_rule_line(stripped):
             idx += 1
             continue
         if (
