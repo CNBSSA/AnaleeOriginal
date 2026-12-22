@@ -102,11 +102,35 @@
                     </div>
                     {% else %}
 
+                    {% set _badge = financial_advice.insights_badge | default('legacy_unknown') %}
+                    {% set _nc = financial_advice.narrative_complete %}
+                    {% if _badge == 'ai_incomplete' and _nc is not true %}
+                    <div class="alert alert-warning" role="alert">
+                        Some AI narrative sections are missing or truncated. Figures under Bank statement analysis and Cash Flow Analysis remain authoritative.
+                    </div>
+                    {% elif _badge == 'pattern_based' and _nc is not true %}
+                    <div class="alert alert-info" role="alert">
+                        This summary uses deterministic statement analysis, not a live AI narrative.
+                    </div>
+                    {% endif %}
+
                     <!-- Key Insights -->
                     <div class="mb-4">
                         <h4 class="text-primary">Key Insights</h4>
                         <p class="text-muted small mb-2">
+                            {% if _badge == 'ai_generated' %}
                             <span class="badge bg-secondary">AI-generated</span>
+                            {% elif _badge == 'ai_incomplete' %}
+                            <span class="badge bg-warning text-dark">Incomplete AI summary</span>
+                            {% elif _badge == 'pattern_based' %}
+                            <span class="badge bg-secondary">Pattern-based summary</span>
+                            {% else %}
+                            {% if financial_advice.analysis_type == 'ai_powered' %}
+                            <span class="badge bg-secondary">AI-generated</span>
+                            {% else %}
+                            <span class="badge bg-secondary">Pattern-based summary</span>
+                            {% endif %}
+                            {% endif %}
                             Narrative is produced by AI from your statement summary;
                             verify figures against your bank statements before acting.
                         </p>
