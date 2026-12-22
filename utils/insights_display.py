@@ -266,11 +266,29 @@ def _plain_insights_key_insights(value):
     return value
 
 
+_VALID_INSIGHTS_BADGES = frozenset({
+    'ai_generated', 'ai_incomplete', 'pattern_based', 'legacy_unknown',
+})
+
+
+def _normalize_insights_badge_for_get(advice: dict) -> None:
+    badge = advice.get('insights_badge')
+    if badge in _VALID_INSIGHTS_BADGES:
+        return
+    if 'insights_badge' not in advice or badge is None or not isinstance(badge, str):
+        advice['insights_badge'] = 'legacy_unknown'
+        if 'narrative_complete' not in advice:
+            advice['narrative_complete'] = None
+        return
+    advice['insights_badge'] = 'legacy_unknown'
+
+
 def sanitize_financial_advice_for_display(advice: dict) -> dict:
     """Return a copy of session financial_advice safe for auto-escaped templates."""
     if not advice or not isinstance(advice, dict):
         return advice
     cleaned = dict(advice)
+    _normalize_insights_badge_for_get(cleaned)
     if 'key_insights' in cleaned:
         cleaned['key_insights'] = _plain_insights_key_insights(cleaned.get('key_insights'))
     for field in ('risk_factors', 'optimization_opportunities', 'strategic_recommendations'):
@@ -318,6 +336,11 @@ def _sanitize_statement_analysis(statement: dict) -> dict:
             statement[list_field] = new_rows
     return statement
 
+
+from utils.insights_contract import (  # noqa: E402
+    assemble_financial_insights_payload,
+    parse_financial_insights_contract,
+)
 
 def sanitize_generate_insights_api_payload(payload: dict) -> dict:
     """Strip markdown from AI narrative fields in /api/generate-insights JSON."""

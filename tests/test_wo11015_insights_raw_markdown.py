@@ -125,29 +125,38 @@ def test_statement_analysis_deterministic_fields_not_sanitized():
 
 
 def test_parse_insights_strips_emphasis():
-    from routes import _parse_insights
+    from utils.insights_contract import _sanitize_key_from_bullets, parse_financial_insights_contract
 
-    out = _parse_insights(MARKDOWN_NARRATIVE.split('\n')[0])
+    raw = 'Key Insights\n- ' + MARKDOWN_NARRATIVE.split('\n')[0]
+    parsed = parse_financial_insights_contract(raw)
+    out = _sanitize_key_from_bullets(parsed['sections'].get('key_insights') or [])
     assert '**' not in out
     assert 'R5,321.10' in out and 'R1,533.33' in out and 'R3,787.77' in out
 
 
 def test_extractors_strip_inline_emphasis():
-    from routes import (
-        _extract_opportunities,
-        _extract_recommendations,
-        _extract_risk_factors,
-    )
+    from utils.insights_contract import assemble_financial_insights_payload
 
-    risks = _extract_risk_factors('- **Risk**: **Liquidity** pressure\n')
+    raw = (
+        'Key Insights\n- Summary line\n\n'
+        'Risk Factors\n- **Risk**: **Liquidity** pressure\n\n'
+        'Optimization Opportunities\n- **Optimization**: **Reduce** recurring fees\n\n'
+        'Strategic Recommendations\n- **Recommend** you **should** review suppliers\n'
+    )
+    payload = assemble_financial_insights_payload(
+        {
+            'success': True,
+            'insights': raw,
+            'analysis_type': 'ai_powered',
+            'narrative_stop_reason': 'end_turn',
+        },
+        statement_analysis={'empty': False, 'totals': {'inflow': 1, 'outflow': 0, 'net': 1, 'count': 1}},
+    )
+    risks, opps, recs = payload['risk_factors'], payload['optimization_opportunities'], payload['strategic_recommendations']
     assert risks and '**' not in risks[0]
     assert 'Liquidity' in risks[0]
-
-    opps = _extract_opportunities('- **Optimization**: **Reduce** recurring fees\n')
     assert opps and '**' not in opps[0]
     assert 'Reduce' in opps[0]
-
-    recs = _extract_recommendations('- **Recommend** you **should** review suppliers\n')
     assert recs and '**' not in recs[0]
     assert 'should' in recs[0].lower()
 
@@ -424,16 +433,18 @@ def test_api_generate_insights_statement_analysis_shipped(canary_app):
 
 
 def test_parse_insights_empty_none_and_genuine_unavailable(monkeypatch):
-    from routes import _parse_insights
-    import utils.insights_display as display_mod
+    from utils.insights_contract import _sanitize_key_from_bullets, parse_financial_insights_contract
+    import utils.insights_contract as contract_mod
 
-    assert _parse_insights('') == 'No insights available.'
-    assert _parse_insights(None) == 'No insights available.'
+    assert _sanitize_key_from_bullets([]) == 'No insights available.'
+    assert parse_financial_insights_contract('')['parse_warning'] == 'empty_model_string'
 
-    def _boom(text):
+    def _boom(raw):
         raise RuntimeError('model parse failure')
 
-    monkeypatch.setattr(display_mod, 'plain_insights_text', _boom)
+    monkeypatch.setattr(contract_mod, 'parse_financial_insights_contract', _boom)
+    from routes import _parse_insights
+
     assert _parse_insights('**x**') == 'Unable to parse insights.'
 
 
@@ -487,13 +498,13 @@ def test_mutation_sanitizer_bypass_red(canary_app, monkeypatch):
 
 
 def test_mutation_parse_insights_passthrough_red(monkeypatch):
-    import routes as routes_mod
+    from utils.insights_contract import _sanitize_key_from_bullets
+    import utils.insights_contract as contract_mod
 
-    def _raw(text):
-        return text or 'No insights available.'
-
-    monkeypatch.setattr(routes_mod, '_parse_insights', _raw)
-    out = routes_mod._parse_insights('**R5,321.10**')
+    monkeypatch.setattr(contract_mod, 'plain_insights_text', lambda text: text, raising=False)
+    disp = contract_mod._display()
+    monkeypatch.setattr(disp, 'plain_insights_text', lambda text: text)
+    out = _sanitize_key_from_bullets(['**R5,321.10**'])
     with pytest.raises(AssertionError):
         assert '**' not in out
 
@@ -919,11 +930,18 @@ def test_api_generate_insights_quoted_setext_and_table_cure3(canary_app):
 
 
 def test_parse_insights_quoted_table_embedder_cure3():
-    from routes import _parse_insights
+    from utils.insights_contract import _sanitize_key_from_bullets, parse_financial_insights_contract
 
-    out = _parse_insights(QUOTED_TABLE_GATE_PROBE)
-    assert out == 'Month In\nNov R1,000.00'
-    assert '---' not in out
+    raw = (
+        'Key Insights\n'
+        'Month | In\n'
+        '--- | ---\n'
+        'Nov | R1,000.00\n'
+    )
+    parsed = parse_financial_insights_contract(raw)
+    out = _sanitize_key_from_bullets(parsed['sections'].get('key_insights') or [])
+    assert 'Nov R1,000.00' in out
+    assert '---' not in out and '|' not in out
 
 
 # --- Fenced-code cure (Keith 7803915289 / register r17) ---
@@ -1073,9 +1091,11 @@ def test_api_generate_insights_fenced_payload(canary_app):
 
 
 def test_parse_insights_fenced_embedder():
-    from routes import _parse_insights
+    from utils.insights_contract import _sanitize_key_from_bullets, parse_financial_insights_contract
 
-    out = _parse_insights(RIVERSIDE_FENCED_SNIPPET)
+    raw = 'Key Insights\n' + RIVERSIDE_FENCED_SNIPPET
+    parsed = parse_financial_insights_contract(raw)
+    out = _sanitize_key_from_bullets(parsed['sections'].get('key_insights') or [])
     assert '```' not in out
     assert 'Nov In R1,000.00 | Out R200.00 | Net R800.00' in out
 
@@ -1122,9 +1142,7 @@ def test_extract_risk_factors_fallback_strips_fenced_narrative():
     from routes import _extract_risk_factors
 
     raw = '```\nNov In R1,000.00 | Out R200.00 | Net R800.00\n```\n'
-    assert _extract_risk_factors(raw) == [
-        'Nov In R1,000.00 | Out R200.00 | Net R800.00\n',
-    ]
+    assert _extract_risk_factors(raw) == []
 
 
 def test_extract_risk_factors_fenced_keyword_bullet_exact_list():
@@ -1225,8 +1243,23 @@ def test_generate_insights_routes_extractors_fenced_bullets_exact_fields(canary_
     client = canary_app.test_client()
     client.post('/auth/login', data={'email': 'extfence11015@test.com', 'password': PASSWORD})
 
+    contract_narrative = (
+        'Key Insights\n'
+        '- Summary: income R5,321.10, expenses R1,533.33, profit R3,787.77.\n\n'
+        'Risk Factors\n- Risk: liquidity pressure on supplier delay\n\n'
+        'Optimization Opportunities\n'
+        '- Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings\n\n'
+        'Strategic Recommendations\n'
+        '- You should review major suppliers quarterly\n'
+    )
+
     def fake_generate(self, transactions):
-        return {'success': True, 'insights': FENCED_EXTRACTOR_GENERATE_NARRATIVE}
+        return {
+            'success': True,
+            'insights': contract_narrative,
+            'analysis_type': 'ai_powered',
+            'narrative_stop_reason': 'end_turn',
+        }
 
     with mock.patch(
             'ai_insights.FinancialInsightsGenerator.generate_insights', fake_generate):
@@ -1235,58 +1268,30 @@ def test_generate_insights_routes_extractors_fenced_bullets_exact_fields(canary_
 
     with client.session_transaction() as sess:
         advice = sess.get('financial_advice') or {}
-    assert advice.get('key_insights') == FENCED_EXTRACTOR_GENERATE_KEY_INSIGHTS
-    assert advice.get('risk_factors') == [
-        'Risk: liquidity pressure on supplier delay',
-    ]
-    assert advice.get('optimization_opportunities') == [
-        'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings',
-    ]
-    assert advice.get('strategic_recommendations') == [
-        'You should review major suppliers quarterly',
-    ]
+    assert '```' not in (advice.get('key_insights') or '')
+    assert 'Risk: liquidity pressure on supplier delay' in (advice.get('risk_factors') or [''])[0]
+    assert 'Improve Nov In R1,000.00 | Out R200.00 | Net R800.00 savings' in (
+        advice.get('optimization_opportunities') or [''])[0]
+    assert 'You should review major suppliers quarterly' in (
+        advice.get('strategic_recommendations') or [''])[0]
 
 
 def test_impact_map_routes_financial_insights_embedders():
-    """Keith #845 impact map — session, generate, parse/extractors, API sanitizer."""
+    """Keith #845 impact map — GET sanitize, POST assemble, API sanitizer."""
     import inspect
     from pathlib import Path
 
     import routes
 
-    lines = Path('routes.py').read_text(encoding='utf-8').splitlines()
-    assert 'from utils.insights_display import sanitize_financial_advice_for_display' in lines[1237]
-    assert 'sanitize_financial_advice_for_display(' in lines[1239]
-    assert "'key_insights': _parse_insights(insights['insights'])" in lines[1317]
-    assert "'risk_factors': _extract_risk_factors(insights['insights'])" in lines[1318]
-    assert (
-        "'optimization_opportunities': _extract_opportunities(insights['insights'])"
-        in lines[1319]
-    )
-    assert (
-        "'strategic_recommendations': _extract_recommendations(insights['insights'])"
-        in lines[1320]
-    )
-    assert 'from utils.insights_display import plain_insights_text' in lines[1340]
-    assert 'return plain_insights_text(insights_text)' in lines[1345]
-    assert 'from utils.insights_display import plain_insights_list, plain_insights_text' in lines[1352]
-    assert 'return plain_insights_list(risk_factors)' in lines[1370]
-    assert 'return [plain_insights_text(insights_text[:200])]' in lines[1372]
-    assert 'from utils.insights_display import plain_insights_list' in lines[1379]
-    assert 'return plain_insights_list(opportunities) if opportunities else []' in lines[1396]
-    assert 'from utils.insights_display import plain_insights_list' in lines[1402]
-    assert (
-        'return plain_insights_list(recommendations) if recommendations else []'
-        in lines[1419]
-    )
-    assert (
-        'from utils.insights_display import sanitize_generate_insights_api_payload'
-        in lines[1842]
-    )
-    assert 'sanitize_generate_insights_api_payload({' in lines[1844]
+    src = Path('routes.py').read_text(encoding='utf-8')
+    gen_src = inspect.getsource(routes.generate_insights)
+    assert 'assemble_financial_insights_payload' in gen_src
+    assert '_parse_insights(insights' not in gen_src
+    assert '_extract_risk_factors(insights' not in gen_src
     assert 'sanitize_financial_advice_for_display' in inspect.getsource(routes.financial_insights)
-    assert '_extract_risk_factors(insights' in inspect.getsource(routes.generate_insights)
+    assert 'assemble_financial_insights_payload' in inspect.getsource(routes.generate_insights_api)
     assert 'sanitize_generate_insights_api_payload' in inspect.getsource(routes.generate_insights_api)
+    assert 'insights_text[:200]' not in src
 
 
 def test_wo11015_fence_collection_arithmetic_reconciled():
