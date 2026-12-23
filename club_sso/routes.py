@@ -65,6 +65,57 @@ def _trusted_public_keys() -> list:
     return [single] if single else []
 
 
+def _member_alias_email(member_id, seat_id) -> str:
+    return f"club+{member_id}.{seat_id}@sso.theaccountants.local"
+
+
+def _ensure_member_practice_identity(member_id, seat_id):
+    """JIT the member's own practice Analee (PracticeLink + company + chart).
+
+    Used on first SSO entry and before opening a client door so a member whose
+    first-ever entry is via a client workspace still owns a provisioned My Company."""
+    from models import Account, CompanySettings
+    from provisioning import club_practice_firm_ref, ensure_practice_link
+
+    email = _member_alias_email(member_id, seat_id)
+    result = ensure_practice_link(email, club_practice_firm_ref(member_id))
+    if "error" in result:
+        logger.warning(
+            "club_sso: could not ensure practice link for %s: %s",
+            email, result.get("error"))
+        return None
+    uid = result["accountant_user_id"]
+    user = db.session.get(User, uid)
+    if user is None:
+        return None
+
+    if CompanySettings.query.filter_by(user_id=uid).first() is None:
+        db.session.add(CompanySettings(
+            user_id=uid,
+            company_name="My Company",
+            financial_year_end=2,
+        ))
+        db.session.flush()
+
+    if Account.query.filter_by(user_id=uid).first() is None:
+        try:
+            User.create_default_accounts(uid)
+        except Exception:  # noqa: BLE001 — chart hiccup must not block entry
+            logger.exception(
+                "club_sso: chart provisioning failed for user %s "
+                "(login proceeds; seed-charts can heal later)", uid)
+
+    link = ClubMemberLink.query.filter_by(
+        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
+    if link is None:
+        db.session.add(ClubMemberLink(
+            hub_member_id=str(member_id), seat_id=str(seat_id), user_id=uid))
+    elif link.user_id != uid:
+        link.user_id = uid
+    db.session.commit()
+    return uid
+
+
 def _resolve_user(member_id, seat_id) -> User:
     """Map a hub (member, seat) to an Analee user, JIT-provisioning one (with
     their chart of accounts) on first SSO entry."""
@@ -73,7 +124,12 @@ def _resolve_user(member_id, seat_id) -> User:
     if link is not None:
         return link.user
 
-    email = f"club+{member_id}.{seat_id}@sso.theaccountants.local"
+    uid = _ensure_member_practice_identity(member_id, seat_id)
+    if uid is not None:
+        return db.session.get(User, uid)
+
+    # Last-resort path if practice-link provisioning refused (must stay rare).
+    email = _member_alias_email(member_id, seat_id)
     user = User.query.filter_by(email=email).first()
     if user is None:
         user = User(username=email[:64], email=email,
@@ -82,12 +138,10 @@ def _resolve_user(member_id, seat_id) -> User:
         db.session.add(user)
         db.session.flush()  # assign user.id
         try:
-            # Provision their chart via the frozen service (called, not changed).
             User.create_default_accounts(user.id)
-        except Exception:  # noqa: BLE001 — a chart hiccup must not block entry
+        except Exception:  # noqa: BLE001
             logger.exception(
-                "club_sso: chart provisioning failed for user %s "
-                "(login proceeds; seed-charts can heal later)", user.id)
+                "club_sso: chart provisioning failed for user %s", user.id)
 
     db.session.add(ClubMemberLink(
         hub_member_id=str(member_id), seat_id=str(seat_id), user_id=user.id))
@@ -102,6 +156,10 @@ def _hub_client_ref(member_id, payload) -> str:
     mid = int(member_id)
     raw = (payload.get("target_client_ref") or "").strip()
     if not raw:
+        company_id = payload.get("target_client_company_id")
+        if company_id is not None and str(company_id).strip():
+            raw = str(company_id).strip()
+    if not raw:
         raw = (request.args.get("client") or "").strip()
     if not raw:
         return ""
@@ -111,23 +169,17 @@ def _hub_client_ref(member_id, payload) -> str:
 
 
 def _hub_requested_client_door(payload) -> bool:
-    return bool(
-        (payload.get("target_client_ref") or "").strip()
-        or (request.args.get("client") or "").strip()
-    )
+    if (payload.get("target_client_ref") or "").strip():
+        return True
+    company_id = payload.get("target_client_company_id")
+    if company_id is not None and str(company_id).strip():
+        return True
+    return bool((request.args.get("client") or "").strip())
 
 
 def _club_member_practice_accountant_id(member_id, seat_id):
     """PracticeLink owner for this hub member's Club client roster (switcher)."""
-    from provisioning import club_practice_firm_ref, ensure_practice_link
-
-    email = f"club+{member_id}.{seat_id}@sso.theaccountants.local"
-    result = ensure_practice_link(email, club_practice_firm_ref(member_id))
-    if "error" in result:
-        logger.warning("club_sso: could not ensure practice link for %s: %s",
-                       email, result.get("error"))
-        return None
-    return result.get("accountant_user_id")
+    return _ensure_member_practice_identity(member_id, seat_id)
 
 
 def _enter_member_workspace(member_id, seat_id, client_ref: str):

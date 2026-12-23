@@ -23,7 +23,7 @@ SWITCHER_NAME = "Other TEST Client"
 
 
 def _token(*, member_id=MEMBER_ID, seat_id=SEAT_ID, target_client_ref=None,
-           email=None, key=None):
+           target_client_company_id=None, email=None, key=None):
     key = key or PRIV
     header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
     body = {
@@ -35,6 +35,8 @@ def _token(*, member_id=MEMBER_ID, seat_id=SEAT_ID, target_client_ref=None,
     }
     if target_client_ref is not None:
         body["target_client_ref"] = target_client_ref
+    if target_client_company_id is not None:
+        body["target_client_company_id"] = target_client_company_id
     if email:
         body["email"] = email
     payload = _b64url(json.dumps(body).encode())
@@ -151,6 +153,66 @@ def test_wo11001_standalone_workspace_door_still_lands_correctly(
     assert _income_on_dashboard(client) == 5471.10
 
 
+def test_wo11001_first_client_door_entry_provisions_own_analee_and_lands_client(
+        canary_app, monkeypatch):
+    """First-ever hub entry via a signed client door — own company/chart + client."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    ws_id = _seed_riverside_income(canary_app)
+    alias_email = f"club+{MEMBER_ID}.{SEAT_ID}@sso.theaccountants.local"
+
+    with canary_app.app_context():
+        from models import Account, CompanySettings, PracticeLink, User
+
+        assert User.query.filter_by(email=alias_email).first() is None
+
+    tok = _token(target_client_company_id=CLIENT_ID)
+    resp = client.get(f"/sso/enter/?token={tok}")
+    assert resp.status_code == 302
+
+    with canary_app.app_context():
+        from models import Account, CompanySettings, PracticeLink, User
+
+        own = User.query.filter_by(email=alias_email).one()
+        assert PracticeLink.query.filter_by(accountant_user_id=own.id).first()
+        settings = CompanySettings.query.filter_by(user_id=own.id).one()
+        assert settings.company_name == "My Company"
+        assert Account.query.filter_by(user_id=own.id).count() > 10
+
+    with client.session_transaction() as sess:
+        assert str(ws_id) == sess.get("_user_id")
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert RIVERSIDE_NAME in html
+
+
+def test_wo11001_hub_signed_target_client_company_id_opens_workspace(
+        canary_app, monkeypatch):
+    """Hub-signed ``target_client_company_id`` (no ref string) must open workspace."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    ws_id = _seed_riverside_income(canary_app)
+
+    tok = _token(target_client_company_id=CLIENT_ID)
+    resp = client.get(f"/sso/enter/?token={tok}")
+    assert resp.status_code == 302
+    with client.session_transaction() as sess:
+        assert str(ws_id) == sess.get("_user_id")
+
+
+def test_wo11001_orphan_target_client_company_id_403_no_silent_my_company(
+        canary_app, monkeypatch):
+    """Signed client id with no workspace must 403 — not empty My Company."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    orphan_id = 8675309
+    tok = _token(target_client_company_id=orphan_id)
+    resp = client.get(f"/sso/enter/?token={tok}")
+    assert resp.status_code == 403
+    assert "client workspace not available" in resp.get_data(as_text=True)
+    with client.session_transaction() as sess:
+        assert sess.get("_user_id") is None
+
+
 def test_wo11001_hub_door_target_in_jwt_before_practice_email_redirect(
         canary_app, monkeypatch):
     """Practice accountant email on token must not skip the client workspace door."""
@@ -187,3 +249,34 @@ def test_wo11001_mutation_switcher_without_practice_return_uid_red(
     html = client.get("/dashboard").get_data(as_text=True)
     with pytest.raises(AssertionError):
         assert SWITCHER_NAME in html
+
+
+def test_wo11001_mutation_orphan_client_must_not_fall_through_to_alias_red(
+        canary_app, monkeypatch):
+    """Without the 403 fence, a missing client workspace would land on My Company."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    tok = _token(target_client_company_id=8675309)
+    resp = client.get(f"/sso/enter/?token={tok}")
+    assert resp.status_code == 403
+    with pytest.raises(AssertionError):
+        assert resp.status_code == 302 and resp.headers["Location"].endswith(
+            "/dashboard")
+
+
+def test_wo11001_mutation_first_client_door_without_practice_link_chart_red(
+        canary_app, monkeypatch):
+    """First client door must provision chart on the member alias via practice link."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    alias_email = f"club+{MEMBER_ID}.{SEAT_ID}@sso.theaccountants.local"
+    client.get(f"/sso/enter/?token={_token(target_client_company_id=CLIENT_ID)}")
+    with canary_app.app_context():
+        from models import Account, CompanySettings, User
+
+        own = User.query.filter_by(email=alias_email).one()
+        with pytest.raises(AssertionError):
+            assert CompanySettings.query.filter_by(user_id=own.id).first() is None
+        with pytest.raises(AssertionError):
+            assert Account.query.filter_by(user_id=own.id).count() == 0
