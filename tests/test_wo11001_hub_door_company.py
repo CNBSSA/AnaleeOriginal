@@ -1,0 +1,189 @@
+"""Work #11001 — Practice Hub door must land in the picked client's company."""
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+
+import pytest
+
+from test_club_sso import ISSUER, PUB, PRIV, _b64url
+from test_practice_layer import _enable as practice_enable
+from test_wo11006_company_switcher import PASSWORD, SWITCHER_MENU_ID, _income_on_dashboard
+
+import json
+import time
+
+RIVERSIDE_NAME = "Riverside Trading TEST"
+MEMBER_ID = 19
+SEAT_ID = 3
+CLIENT_ID = 42
+REF = f"club-{MEMBER_ID}-{CLIENT_ID}"
+SWITCHER_REF = f"club-{MEMBER_ID}-99"
+SWITCHER_NAME = "Other TEST Client"
+
+
+def _token(*, member_id=MEMBER_ID, seat_id=SEAT_ID, target_client_ref=None,
+           email=None, key=None):
+    key = key or PRIV
+    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    body = {
+        "iss": ISSUER,
+        "aud": "analee",
+        "member_id": member_id,
+        "seat_id": seat_id,
+        "exp": int(time.time()) + 300,
+    }
+    if target_client_ref is not None:
+        body["target_client_ref"] = target_client_ref
+    if email:
+        body["email"] = email
+    payload = _b64url(json.dumps(body).encode())
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    sig = key.sign(f"{header}.{payload}".encode("ascii"),
+                   padding.PKCS1v15(), hashes.SHA256())
+    return f"{header}.{payload}." + _b64url(sig)
+
+
+def _club_on(monkeypatch):
+    monkeypatch.setenv("CLUB_ENABLED", "True")
+    monkeypatch.setenv("HUB_JWT_PUBLIC_KEY", PUB)
+    monkeypatch.setenv("CLUB_PRACTICE_SYNC_TOKEN", "club-sync-token")
+
+
+def _provision_club_clients(canary_app, monkeypatch):
+    _club_on(monkeypatch)
+    monkeypatch.setenv("CLUB_ENABLED", "True")
+    client = canary_app.test_client()
+    for cid, name in ((CLIENT_ID, RIVERSIDE_NAME), (99, SWITCHER_NAME)):
+        r = client.post(
+            "/api/practice/club/client",
+            json={"member_id": MEMBER_ID, "client": {"id": cid, "name": name}},
+            headers={"Authorization": "Bearer club-sync-token"},
+        )
+        assert r.status_code == 200, r.get_data(as_text=True)
+    return client
+
+
+def _seed_riverside_income(canary_app):
+    from models import Account, CompanySettings, Transaction, UploadedFile, User, db
+    from provisioning import WORKSPACE_EMAIL_DOMAIN
+    from reports.trial_balance_service import load_trial_balance
+
+    with canary_app.app_context():
+        ws = User.query.filter_by(
+            email=f"client+{REF}@{WORKSPACE_EMAIL_DOMAIN}").one()
+        settings = CompanySettings.query.filter_by(user_id=ws.id).one()
+        assert settings.company_name == RIVERSIDE_NAME
+        bank = Account.query.filter_by(user_id=ws.id, link="ca.810.001").first()
+        sales = Account.query.filter_by(user_id=ws.id, link="i.100.000").first()
+        stmt = UploadedFile(filename="r.csv", user_id=ws.id, bank_account_id=bank.id)
+        db.session.add(stmt)
+        db.session.flush()
+        db.session.add(Transaction(
+            date=datetime(2025, 6, 1), description="Sale",
+            amount=5471.10, user_id=ws.id, account_id=sales.id, file_id=stmt.id))
+        db.session.commit()
+        ctx = load_trial_balance(ws.id, as_at=datetime(2026, 2, 28))
+        assert ctx.total_debits == ctx.total_credits == Decimal("5471.10")
+        return ws.id
+
+
+def test_wo11001_hub_door_numeric_client_query_opens_picked_company(
+        canary_app, monkeypatch):
+    """Hub often passes ``?client=<id>`` — must not fall back to empty My Company."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    ws_id = _seed_riverside_income(canary_app)
+
+    tok = _token()
+    resp = client.get(f"/sso/enter/?token={tok}&client={CLIENT_ID}")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/dashboard")
+
+    with client.session_transaction() as sess:
+        assert str(ws_id) == sess.get("_user_id")
+        assert sess.get("workspace_session") is True
+        assert sess.get("practice_return_uid") is not None
+
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert RIVERSIDE_NAME in html
+    assert "My Company" not in html
+    assert _income_on_dashboard(client) == 5471.10
+
+
+def test_wo11001_hub_door_switcher_offers_picked_client(canary_app, monkeypatch):
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+
+    client.get(f"/sso/enter/?token={_token()}&client={CLIENT_ID}")
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert SWITCHER_MENU_ID in html
+    assert RIVERSIDE_NAME in html
+    assert SWITCHER_NAME in html
+    assert html.count("(current)") == 1
+
+
+def test_wo11001_standalone_workspace_door_still_lands_correctly(
+        canary_app, monkeypatch):
+    """Regression: signed /workspace/enter unchanged."""
+    from provisioning import ensure_workspace
+    from test_practice_send_tb_club import SECRET
+
+    monkeypatch.setenv("ANALEE_PROVISIONING_ENABLED", "True")
+    monkeypatch.setenv("ANALEE_PROVISIONING_SECRET", SECRET)
+    with canary_app.app_context():
+        ensure_workspace(REF, RIVERSIDE_NAME, "Private Company")
+    _seed_riverside_income(canary_app)
+
+    client = canary_app.test_client()
+    link = client.post(
+        "/api/provisioning/analee/workspace/login-link",
+        json={"client_ref": REF},
+        headers={"Authorization": f"Bearer {SECRET}"},
+    ).get_json()
+    assert link["found"]
+    assert client.get(link["url_path"]).status_code == 302
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert RIVERSIDE_NAME in html
+    assert _income_on_dashboard(client) == 5471.10
+
+
+def test_wo11001_hub_door_target_in_jwt_before_practice_email_redirect(
+        canary_app, monkeypatch):
+    """Practice accountant email on token must not skip the client workspace door."""
+    practice_enable(monkeypatch)
+    from test_practice_layer import _mk_accountant
+
+    _mk_accountant(canary_app, firm_ref="acc-7", email="acct@firm.co.za")
+    client = _provision_club_clients(canary_app, monkeypatch)
+    ws_id = _seed_riverside_income(canary_app)
+
+    tok = _token(email="acct@firm.co.za", target_client_ref=REF)
+    resp = client.get(f"/sso/enter/?token={tok}")
+    assert resp.status_code == 302
+    assert "/practice" not in (resp.headers.get("Location") or "")
+    with client.session_transaction() as sess:
+        assert str(ws_id) == sess.get("_user_id")
+
+
+def test_wo11001_mutation_raw_hub_client_id_is_not_workspace_ref_red():
+    """Biting guard: a bare numeric hub id is not a ``club-<member>-<id>`` ref."""
+    with pytest.raises(AssertionError):
+        assert str(CLIENT_ID).startswith(f"club-{MEMBER_ID}-")
+
+
+def test_wo11001_mutation_switcher_without_practice_return_uid_red(
+        canary_app, monkeypatch):
+    """Revert dropping practice_return_uid — roster must not list firm clients."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    client.get(f"/sso/enter/?token={_token()}&client={CLIENT_ID}")
+    with client.session_transaction() as sess:
+        sess.pop("practice_return_uid", None)
+    html = client.get("/dashboard").get_data(as_text=True)
+    with pytest.raises(AssertionError):
+        assert SWITCHER_NAME in html

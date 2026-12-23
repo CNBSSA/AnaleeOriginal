@@ -36,6 +36,7 @@ bp = Blueprint("club_sso", __name__, url_prefix="/sso")
 logger = logging.getLogger(__name__)
 
 AUDIENCE = "analee"
+_PRACTICE_RETURN_KEY = "practice_return_uid"
 
 
 def _enabled() -> bool:
@@ -94,12 +95,47 @@ def _resolve_user(member_id, seat_id) -> User:
     return user
 
 
-def _enter_member_workspace(member_id, client_ref: str):
+def _hub_client_ref(member_id, payload) -> str:
+    """Normalize the hub's client target to a Club workspace ref (``club-<m>-<id>``)."""
+    from provisioning import club_practice_client_ref
+
+    mid = int(member_id)
+    raw = (payload.get("target_client_ref") or "").strip()
+    if not raw:
+        raw = (request.args.get("client") or "").strip()
+    if not raw:
+        return ""
+    if raw.isdigit():
+        return club_practice_client_ref(mid, int(raw))
+    return raw
+
+
+def _hub_requested_client_door(payload) -> bool:
+    return bool(
+        (payload.get("target_client_ref") or "").strip()
+        or (request.args.get("client") or "").strip()
+    )
+
+
+def _club_member_practice_accountant_id(member_id, seat_id):
+    """PracticeLink owner for this hub member's Club client roster (switcher)."""
+    from provisioning import club_practice_firm_ref, ensure_practice_link
+
+    email = f"club+{member_id}.{seat_id}@sso.theaccountants.local"
+    result = ensure_practice_link(email, club_practice_firm_ref(member_id))
+    if "error" in result:
+        logger.warning("club_sso: could not ensure practice link for %s: %s",
+                       email, result.get("error"))
+        return None
+    return result.get("accountant_user_id")
+
+
+def _enter_member_workspace(member_id, seat_id, client_ref: str):
     """Open a Club-provisioned client workspace when the ref is scoped to member."""
     from provisioning import _is_workspace_email, workspace_email
 
     ref = (client_ref or "").strip()
-    prefix = f"club-{member_id}-"
+    prefix = f"club-{int(member_id)}-"
     if not ref.startswith(prefix):
         return None
     email = workspace_email(ref)
@@ -110,11 +146,15 @@ def _enter_member_workspace(member_id, client_ref: str):
             or not _is_workspace_email(ws.email)
             or ws.subscription_status != "active"):
         return None
+    accountant_id = _club_member_practice_accountant_id(member_id, seat_id)
+    if accountant_id is None:
+        return None
     login_user(ws)
     session["club_session"] = True
     session["club_member_id"] = str(member_id)
     session["workspace_session"] = True
     session["workspace_email"] = ws.email
+    session[_PRACTICE_RETURN_KEY] = accountant_id
     return redirect(url_for("main.dashboard"))
 
 
@@ -140,6 +180,16 @@ def enter():
     seat_id = payload.get("seat_id")
     if member_id is None or seat_id is None:
         return "incomplete token", 401
+
+    # Hub client door first (Work #11001): a signed target must open THAT workspace,
+    # not the empty member alias or the practice list page.
+    client_ref = _hub_client_ref(member_id, payload)
+    if client_ref:
+        ws_redirect = _enter_member_workspace(member_id, seat_id, client_ref)
+        if ws_redirect is not None:
+            return ws_redirect
+        if _hub_requested_client_door(payload):
+            return "client workspace not available", 403
 
     # P4 (One-Login Practice Layer, Festus 2026-07-19): a practice
     # accountant's Club identity IS their Analee identity. When the
@@ -167,13 +217,6 @@ def enter():
     except Exception:  # noqa: BLE001 — never let P4 break plain SSO entry
         logger.exception("club_sso: practice one-login check failed "
                          "(falling back to member alias entry)")
-
-    client_ref = (payload.get("target_client_ref")
-                  or request.args.get("client") or "").strip()
-    if client_ref:
-        ws_redirect = _enter_member_workspace(member_id, client_ref)
-        if ws_redirect is not None:
-            return ws_redirect
 
     user = _resolve_user(member_id, seat_id)
     login_user(user)
