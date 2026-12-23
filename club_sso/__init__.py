@@ -17,9 +17,9 @@ Design constraints (why this module looks the way it does):
 
 Analee tenancy note: unlike BooksXperts/TrustEasyGo (accountant → client) the
 workspace here is PER-USER — a Club member maps to their own Analee user and
-lands on their own dashboard. A signed `target_client_ref` or
-`target_client_company_id` opens that Club-provisioned client workspace when
-present; otherwise the member lands on their own dashboard.
+lands on their own dashboard. A signed JWT `target_client_ref` (e.g.
+`club-7-42`) opens that Club-provisioned client workspace; bare company or
+client numbers without that signed ref do not.
 """
 from __future__ import annotations
 

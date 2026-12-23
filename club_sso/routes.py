@@ -73,9 +73,16 @@ def _ensure_member_practice_identity(member_id, seat_id):
     """JIT the member's own practice Analee (PracticeLink + company + chart).
 
     Used on first SSO entry and before opening a client door so a member whose
-    first-ever entry is via a client workspace still owns a provisioned My Company."""
+    first-ever entry is via a client workspace still owns a provisioned My Company.
+
+    An existing ``ClubMemberLink`` is never rewritten — same user, same practice."""
     from models import Account, CompanySettings
     from provisioning import club_practice_firm_ref, ensure_practice_link
+
+    link = ClubMemberLink.query.filter_by(
+        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
+    if link is not None:
+        return link.user_id
 
     email = _member_alias_email(member_id, seat_id)
     result = ensure_practice_link(email, club_practice_firm_ref(member_id))
@@ -105,20 +112,20 @@ def _ensure_member_practice_identity(member_id, seat_id):
                 "club_sso: chart provisioning failed for user %s "
                 "(login proceeds; seed-charts can heal later)", uid)
 
-    link = ClubMemberLink.query.filter_by(
-        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
-    if link is None:
-        db.session.add(ClubMemberLink(
-            hub_member_id=str(member_id), seat_id=str(seat_id), user_id=uid))
-    elif link.user_id != uid:
-        link.user_id = uid
+    db.session.add(ClubMemberLink(
+        hub_member_id=str(member_id), seat_id=str(seat_id), user_id=uid))
     db.session.commit()
     return uid
 
 
 def _provision_member_own_analee_fallback(member_id, seat_id) -> None:
-    """Company + chart on the member alias when PracticeLink could not be ensured."""
+    """Company + chart when PracticeLink could not be ensured (no mapping yet)."""
     from models import Account, CompanySettings
+
+    link = ClubMemberLink.query.filter_by(
+        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
+    if link is not None:
+        return
 
     email = _member_alias_email(member_id, seat_id)
     user = User.query.filter_by(email=email).first()
@@ -138,13 +145,8 @@ def _provision_member_own_analee_fallback(member_id, seat_id) -> None:
             logger.exception(
                 "club_sso: fallback chart provisioning failed for user %s",
                 user.id)
-    link = ClubMemberLink.query.filter_by(
-        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
-    if link is None:
-        db.session.add(ClubMemberLink(
-            hub_member_id=str(member_id), seat_id=str(seat_id), user_id=user.id))
-    elif link.user_id != user.id:
-        link.user_id = user.id
+    db.session.add(ClubMemberLink(
+        hub_member_id=str(member_id), seat_id=str(seat_id), user_id=user.id))
     db.session.commit()
 
 
@@ -181,22 +183,14 @@ def _resolve_user(member_id, seat_id) -> User:
     return user
 
 
-def _hub_client_ref(member_id, payload) -> str:
-    """Normalize the hub's client target to a Club workspace ref (``club-<m>-<id>``)."""
-    from provisioning import club_practice_client_ref
-
-    mid = int(member_id)
+def _signed_target_client_ref(member_id, payload) -> str:
+    """Hub-signed workspace ref only — never invent a ref from a bare number."""
     raw = (payload.get("target_client_ref") or "").strip()
-    if not raw:
-        company_id = payload.get("target_client_company_id")
-        if company_id is not None and str(company_id).strip():
-            raw = str(company_id).strip()
-    if not raw:
-        raw = (request.args.get("client") or "").strip()
-    if not raw:
+    if not raw or raw.isdigit():
         return ""
-    if raw.isdigit():
-        return club_practice_client_ref(mid, int(raw))
+    prefix = f"club-{int(member_id)}-"
+    if not raw.startswith(prefix):
+        return ""
     return raw
 
 
@@ -211,6 +205,13 @@ def _hub_requested_client_door(payload) -> bool:
 
 def _club_member_practice_accountant_id(member_id, seat_id):
     """PracticeLink owner for this hub member's Club client roster (switcher)."""
+    link = ClubMemberLink.query.filter_by(
+        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
+    if link is not None:
+        from models import PracticeLink
+        if PracticeLink.query.filter_by(accountant_user_id=link.user_id).first():
+            return link.user_id
+        return None
     return _ensure_member_practice_identity(member_id, seat_id)
 
 
@@ -271,15 +272,18 @@ def enter():
     if member_id is None or seat_id is None:
         return "incomplete token", 401
 
-    # Hub client door first (Work #11001): a signed target must open THAT workspace,
-    # not the empty member alias or the practice list page.
-    client_ref = _hub_client_ref(member_id, payload)
+    # Hub client door first (Work #11001): only a signed ``target_client_ref``
+    # may open a workspace; bare company/client numbers without it are 403.
+    hub_requested = _hub_requested_client_door(payload)
+    client_ref = _signed_target_client_ref(member_id, payload)
+    if hub_requested and not client_ref:
+        return "client workspace not available", 403
     if client_ref:
         ws_redirect = _enter_member_workspace(member_id, seat_id, client_ref)
         if ws_redirect is not None:
             return ws_redirect
-        if _hub_requested_client_door(payload):
-            return "client workspace not available", 403
+    if hub_requested:
+        return "client workspace not available", 403
 
     # P4 (One-Login Practice Layer, Festus 2026-07-19): a practice
     # accountant's Club identity IS their Analee identity. When the
