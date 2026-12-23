@@ -118,6 +118,34 @@ def _ensure_member_practice_identity(member_id, seat_id):
     return uid
 
 
+def _add_missing_practice_link(link, member_id, seat_id):
+    """A member mapped before Work #11001 has no PracticeLink, so the client
+    switcher would stay empty for good. ADD the missing link, and only for the
+    member's own Club alias account: an existing PracticeLink, a real Analee
+    user and the member's mapping are never changed."""
+    from models import PracticeLink
+    from provisioning import club_practice_firm_ref, ensure_practice_link
+
+    if PracticeLink.query.filter_by(
+            accountant_user_id=link.user_id).first() is not None:
+        return link.user_id
+    alias = _member_alias_email(member_id, seat_id)
+    if link.user is None or (link.user.email or "").lower() != alias.lower():
+        return None
+    user_id = link.user_id
+    try:
+        result = ensure_practice_link(alias, club_practice_firm_ref(member_id))
+    except Exception:  # noqa: BLE001 — two first visits at once: entry must go on
+        db.session.rollback()
+        logger.exception("club_sso: adding practice link failed for %s", alias)
+        return None
+    if "error" in result:
+        logger.warning("club_sso: could not add practice link for %s: %s",
+                       alias, result.get("error"))
+        return None
+    return user_id
+
+
 def _provision_member_own_analee_fallback(member_id, seat_id) -> None:
     """Company + chart when PracticeLink could not be ensured (no mapping yet)."""
     from models import Account, CompanySettings
@@ -156,6 +184,7 @@ def _resolve_user(member_id, seat_id) -> User:
     link = ClubMemberLink.query.filter_by(
         hub_member_id=str(member_id), seat_id=str(seat_id)).first()
     if link is not None:
+        _add_missing_practice_link(link, member_id, seat_id)
         return link.user
 
     uid = _ensure_member_practice_identity(member_id, seat_id)
@@ -208,10 +237,7 @@ def _club_member_practice_accountant_id(member_id, seat_id):
     link = ClubMemberLink.query.filter_by(
         hub_member_id=str(member_id), seat_id=str(seat_id)).first()
     if link is not None:
-        from models import PracticeLink
-        if PracticeLink.query.filter_by(accountant_user_id=link.user_id).first():
-            return link.user_id
-        return None
+        return _add_missing_practice_link(link, member_id, seat_id)
     return _ensure_member_practice_identity(member_id, seat_id)
 
 
@@ -271,6 +297,10 @@ def enter():
     seat_id = payload.get("seat_id")
     if member_id is None or seat_id is None:
         return "incomplete token", 401
+    try:
+        int(member_id)
+    except (TypeError, ValueError):
+        return "invalid token", 401
 
     # Hub client door first (Work #11001): only a signed ``target_client_ref``
     # may open a workspace; bare company/client numbers without it are 403.

@@ -48,6 +48,26 @@ def _token(*, member_id=MEMBER_ID, seat_id=SEAT_ID, target_client_ref=None,
     return f"{header}.{payload}." + _b64url(sig)
 
 
+def _raw_token_body(**claims):
+    """Build a signed JWT from arbitrary claim shapes (probe / fault reproduction)."""
+    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    body = {
+        "iss": ISSUER,
+        "aud": "analee",
+        "member_id": MEMBER_ID,
+        "seat_id": SEAT_ID,
+        "exp": int(time.time()) + 300,
+    }
+    body.update(claims)
+    payload = _b64url(json.dumps(body).encode())
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    sig = PRIV.sign(f"{header}.{payload}".encode("ascii"),
+                    padding.PKCS1v15(), hashes.SHA256())
+    return f"{header}.{payload}." + _b64url(sig)
+
+
 def _club_on(monkeypatch):
     monkeypatch.setenv("CLUB_ENABLED", "True")
     monkeypatch.setenv("HUB_JWT_PUBLIC_KEY", PUB)
@@ -458,3 +478,192 @@ def test_wo11001_mutation_existing_mapping_must_not_reassign_link_red(
         settings = CompanySettings.query.filter_by(user_id=keep_id).one()
         with pytest.raises(AssertionError):
             assert settings.company_name == "My Company"
+
+
+def _seed_legacy_alias_member_without_practice_link(canary_app, company_name):
+    """Pre–Work #11001 shape: alias user, ClubMemberLink, no PracticeLink."""
+    from club_sso.models import ClubMemberLink
+    from models import CompanySettings, User, db
+
+    alias_email = f"club+{MEMBER_ID}.{SEAT_ID}@sso.theaccountants.local"
+    with canary_app.app_context():
+        user = User(
+            username=alias_email[:64], email=alias_email,
+            subscription_status="active")
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.flush()
+        db.session.add(CompanySettings(
+            user_id=user.id, company_name=company_name, financial_year_end=2))
+        db.session.add(ClubMemberLink(
+            hub_member_id=str(MEMBER_ID), seat_id=str(SEAT_ID), user_id=user.id))
+        db.session.commit()
+        return user.id
+
+
+def test_wo11001_r4_prechange_member_gains_switcher_after_one_client_entry(
+        canary_app, monkeypatch):
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    uid = _seed_legacy_alias_member_without_practice_link(
+        canary_app, "Their Practice Books")
+
+    client.get(f"/sso/enter/?token={_token(target_client_ref=REF)}")
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert SWITCHER_NAME in html
+    assert html.count("(current)") == 1
+
+    with canary_app.app_context():
+        from club_sso.models import ClubMemberLink
+        from models import PracticeLink
+
+        link = ClubMemberLink.query.filter_by(
+            hub_member_id=str(MEMBER_ID), seat_id=str(SEAT_ID)).one()
+        assert link.user_id == uid
+        pl = PracticeLink.query.filter_by(accountant_user_id=uid).one()
+        assert pl.firm_ref == f"club-{MEMBER_ID}"
+
+
+def test_wo11001_r4_hub_door_adds_missing_link_for_prechange_member(
+        canary_app, monkeypatch):
+    """Hub alias door (enter with no client ref) also backfills PracticeLink."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    uid = _seed_legacy_alias_member_without_practice_link(
+        canary_app, "Their Practice Books")
+
+    resp = client.get(f"/sso/enter/?token={_token()}")
+    assert resp.status_code == 302
+    with canary_app.app_context():
+        from models import PracticeLink
+
+        assert PracticeLink.query.filter_by(accountant_user_id=uid).one()
+
+
+def test_wo11001_r4_existing_practice_link_byte_unchanged_after_entry(
+        canary_app, monkeypatch):
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    with canary_app.app_context():
+        from models import PracticeLink, User, db
+
+        alias_email = f"club+{MEMBER_ID}.{SEAT_ID}@sso.theaccountants.local"
+        user = User.query.filter_by(email=alias_email).first()
+        if user is None:
+            from club_sso.models import ClubMemberLink
+            from models import CompanySettings
+
+            user = User(
+                username=alias_email[:64], email=alias_email,
+                subscription_status="active")
+            user.set_password(PASSWORD)
+            db.session.add(user)
+            db.session.flush()
+            db.session.add(CompanySettings(
+                user_id=user.id, company_name="Stable", financial_year_end=2))
+            db.session.add(ClubMemberLink(
+                hub_member_id=str(MEMBER_ID), seat_id=str(SEAT_ID),
+                user_id=user.id))
+        existing = PracticeLink(
+            accountant_user_id=user.id, firm_ref=f"club-{MEMBER_ID}",
+            firm_name="Must stay")
+        db.session.add(existing)
+        db.session.commit()
+        user_id = user.id
+        before = (existing.accountant_user_id, existing.firm_ref, existing.firm_name)
+
+    client.get(f"/sso/enter/?token={_token(target_client_ref=REF)}")
+    with canary_app.app_context():
+        pl = PracticeLink.query.filter_by(accountant_user_id=user_id).one()
+        after = (pl.accountant_user_id, pl.firm_ref, pl.firm_name)
+        assert after == before
+
+
+def test_wo11001_r4_practice_link_add_failure_still_opens_retries_next_visit(
+        canary_app, monkeypatch):
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    _seed_legacy_alias_member_without_practice_link(
+        canary_app, "Their Practice Books")
+    import provisioning
+
+    real = provisioning.ensure_practice_link
+
+    def _fail_once(email, firm_ref, firm_name=None):
+        return {"error": "one-time"}
+
+    monkeypatch.setattr(provisioning, "ensure_practice_link", _fail_once)
+    resp = client.get(f"/sso/enter/?token={_token(target_client_ref=REF)}")
+    assert resp.status_code == 302
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert RIVERSIDE_NAME in html
+    assert SWITCHER_NAME not in html
+
+    monkeypatch.setattr(provisioning, "ensure_practice_link", real)
+    client.get(f"/sso/enter/?token={_token(target_client_ref=REF)}")
+    html2 = client.get("/dashboard").get_data(as_text=True)
+    assert SWITCHER_NAME in html2
+
+
+def test_wo11001_r4_ensure_practice_link_exception_does_not_block_entry(
+        canary_app, monkeypatch):
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    _seed_legacy_alias_member_without_practice_link(
+        canary_app, "Their Practice Books")
+    import provisioning
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("race")
+
+    monkeypatch.setattr(provisioning, "ensure_practice_link", _boom)
+    assert client.get(f"/sso/enter/?token={_token()}").status_code == 302
+    assert client.get(
+        f"/sso/enter/?token={_token(target_client_ref=REF)}").status_code == 302
+
+
+def test_wo11001_r4_real_user_mapping_never_gets_club_practice_link(
+        canary_app, monkeypatch):
+    """Round-3 protection: non-alias mapped user must not receive a PracticeLink add."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    from club_sso.models import ClubMemberLink
+    from models import CompanySettings, PracticeLink, User, db
+
+    with canary_app.app_context():
+        user = User(
+            username="own", email="own@firm.co.za", subscription_status="active")
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.flush()
+        db.session.add(CompanySettings(
+            user_id=user.id, company_name="Real Own Books", financial_year_end=2))
+        db.session.add(ClubMemberLink(
+            hub_member_id=str(MEMBER_ID), seat_id=str(SEAT_ID), user_id=user.id))
+        db.session.commit()
+        uid = user.id
+
+    client.get(f"/sso/enter/?token={_token(target_client_ref=REF)}")
+    with canary_app.app_context():
+        assert PracticeLink.query.filter_by(accountant_user_id=uid).first() is None
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert SWITCHER_NAME not in html
+
+
+def test_wo11001_r4_non_numeric_member_id_returns_401(
+        canary_app, monkeypatch):
+    practice_enable(monkeypatch)
+    _provision_club_clients(canary_app, monkeypatch)
+    client = canary_app.test_client()
+    for claims in (
+        {"member_id": "abc"},
+        {"member_id": "abc", "target_client_ref": f"club-7-{CLIENT_ID}"},
+    ):
+        tok = _raw_token_body(**claims)
+        resp = client.get(f"/sso/enter/?token={tok}")
+        assert resp.status_code == 401, claims
