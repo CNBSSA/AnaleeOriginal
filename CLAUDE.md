@@ -911,6 +911,41 @@ is proven by a mutation that makes its test fail).
 
 **THE ENGINE IS RE-FROZEN.**
 
+### Scoped re-open + re-freeze record (Chairman, 23 Dec 2026 — work-orders funnel #934) — ANALYSE COMPLETION BANNER TRUTH (Work #11009 / #11042)
+
+The Chairman granted a **named re-open** of `services/analyze_processing.py`
+for **Work #11009 ONLY** (Keith dispatch, 23 Dec 2026; funnel #934 comment
+8007125066). **Re-freeze on merge** — this entry is the audit record; the
+engine is inside the capability freeze again once the order lands on
+`develop`.
+
+**The defect (cure round 2).** Round 1 recounted `remaining` from
+`count_unprocessed_transactions` on non-empty batches, but an **extra empty**
+batch at an advanced offset still returned `remaining: 0` and
+`has_more: False`, so `batchProcessor.js` showed *"Done — every transaction
+was placed"* while 1–12 lines still lacked an account or explanation and the
+review link stayed hidden.
+
+**What changed (the scope):** `process_transaction_batch` in
+`services/analyze_processing.py` only — counting semantics, no explanation
+auto-filling (Keith Part 2 ruling).
+- Empty batch: `remaining` = `total_unprocessed`; `has_more` =
+  `next_offset < remaining` (with `next_offset` = request offset).
+- Non-empty batch: `has_more` = `next_offset < remaining` where `remaining`
+  is the post-commit engine recount (unchanged from round 1).
+
+**Untouched:** `bulk_suggestions.py`, `history_matching.py`, `auto_process.py`,
+`accountant_fanout.py`, `predictive_features.py`, `ai_utils.py`, the chart/TB
+core, routes, templates, menus. Semantic-matching switch and auto-process
+default unchanged.
+
+Tests: `tests/test_wo11009_analyze_banner.py` (round 1 retained; round 2 adds
+whole-run banner loop + empty-batch mutation; three shape tests now pin
+`has_more` false when the offset window has caught up while rows remain).
+
+**THE ENGINE IS RE-FROZEN ON MERGE** — until this PR merges, agents treat
+`analyze_processing.py` as open **only** for Work #11009.
+
 ### Scoped re-open + re-freeze record (Chairman's Option A, 21 Dec 2026; built 22 Dec) — FINANCIAL INSIGHTS CONTRACT AND HONESTY (Work #11377)
 
 The Chairman adopted Option A on 21 Dec 2026, as recorded by Keith Modise (GM)
