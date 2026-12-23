@@ -116,6 +116,38 @@ def _ensure_member_practice_identity(member_id, seat_id):
     return uid
 
 
+def _provision_member_own_analee_fallback(member_id, seat_id) -> None:
+    """Company + chart on the member alias when PracticeLink could not be ensured."""
+    from models import Account, CompanySettings
+
+    email = _member_alias_email(member_id, seat_id)
+    user = User.query.filter_by(email=email).first()
+    if user is None:
+        user = User(username=email[:64], email=email, subscription_status="active")
+        user.set_password(secrets.token_urlsafe(32))
+        db.session.add(user)
+        db.session.flush()
+    if CompanySettings.query.filter_by(user_id=user.id).first() is None:
+        db.session.add(CompanySettings(
+            user_id=user.id, company_name="My Company", financial_year_end=2))
+        db.session.flush()
+    if Account.query.filter_by(user_id=user.id).first() is None:
+        try:
+            User.create_default_accounts(user.id)
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "club_sso: fallback chart provisioning failed for user %s",
+                user.id)
+    link = ClubMemberLink.query.filter_by(
+        hub_member_id=str(member_id), seat_id=str(seat_id)).first()
+    if link is None:
+        db.session.add(ClubMemberLink(
+            hub_member_id=str(member_id), seat_id=str(seat_id), user_id=user.id))
+    elif link.user_id != user.id:
+        link.user_id = user.id
+    db.session.commit()
+
+
 def _resolve_user(member_id, seat_id) -> User:
     """Map a hub (member, seat) to an Analee user, JIT-provisioning one (with
     their chart of accounts) on first SSO entry."""
@@ -198,15 +230,21 @@ def _enter_member_workspace(member_id, seat_id, client_ref: str):
             or not _is_workspace_email(ws.email)
             or ws.subscription_status != "active"):
         return None
+    # Verified client workspace — open it even when PracticeLink fails this pass
+    # (switcher stays off until the link resolves). Own Analee is still provisioned
+    # whenever the member alias email allows.
     accountant_id = _club_member_practice_accountant_id(member_id, seat_id)
     if accountant_id is None:
-        return None
+        _provision_member_own_analee_fallback(member_id, seat_id)
     login_user(ws)
     session["club_session"] = True
     session["club_member_id"] = str(member_id)
     session["workspace_session"] = True
     session["workspace_email"] = ws.email
-    session[_PRACTICE_RETURN_KEY] = accountant_id
+    if accountant_id is not None:
+        session[_PRACTICE_RETURN_KEY] = accountant_id
+    else:
+        session.pop(_PRACTICE_RETURN_KEY, None)
     return redirect(url_for("main.dashboard"))
 
 

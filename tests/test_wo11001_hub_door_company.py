@@ -128,6 +128,29 @@ def test_wo11001_hub_door_switcher_offers_picked_client(canary_app, monkeypatch)
     assert html.count("(current)") == 1
 
 
+def test_wo11001_switcher_roster_only_own_members_club_clients(
+        canary_app, monkeypatch):
+    """Keith ruling (a): roster is deliberate — only this member's Club clients."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    _seed_riverside_income(canary_app)
+    other_member = 20
+    other_name = "Foreign Member Client Ltd"
+    r = client.post(
+        "/api/practice/club/client",
+        json={"member_id": other_member, "client": {"id": 7, "name": other_name}},
+        headers={"Authorization": "Bearer club-sync-token"},
+    )
+    assert r.status_code == 200
+
+    client.get(f"/sso/enter/?token={_token()}&client={CLIENT_ID}")
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert RIVERSIDE_NAME in html
+    assert SWITCHER_NAME in html
+    assert other_name not in html
+    assert html.count('action="/company/switch/') == 1
+
+
 def test_wo11001_standalone_workspace_door_still_lands_correctly(
         canary_app, monkeypatch):
     """Regression: signed /workspace/enter unchanged."""
@@ -205,12 +228,60 @@ def test_wo11001_orphan_target_client_company_id_403_no_silent_my_company(
     practice_enable(monkeypatch)
     client = _provision_club_clients(canary_app, monkeypatch)
     orphan_id = 8675309
+    alias_email = f"club+{MEMBER_ID}.{SEAT_ID}@sso.theaccountants.local"
+    from provisioning import WORKSPACE_EMAIL_DOMAIN
+
+    orphan_ref = f"club-{MEMBER_ID}-{orphan_id}"
+    with canary_app.app_context():
+        from models import User
+
+        assert User.query.filter_by(
+            email=f"client+{orphan_ref}@{WORKSPACE_EMAIL_DOMAIN}").first() is None
+
     tok = _token(target_client_company_id=orphan_id)
     resp = client.get(f"/sso/enter/?token={tok}")
     assert resp.status_code == 403
     assert "client workspace not available" in resp.get_data(as_text=True)
     with client.session_transaction() as sess:
         assert sess.get("_user_id") is None
+    with canary_app.app_context():
+        from models import User
+
+        assert User.query.filter_by(email=alias_email).first() is None
+
+
+def test_wo11001_verified_client_opens_when_practice_link_fails_no_switcher(
+        canary_app, monkeypatch):
+    """Keith ruling (b): verified client opens; no 403; switcher off until link works."""
+    practice_enable(monkeypatch)
+    client = _provision_club_clients(canary_app, monkeypatch)
+    ws_id = _seed_riverside_income(canary_app)
+    alias_email = f"club+{MEMBER_ID}.{SEAT_ID}@sso.theaccountants.local"
+
+    def _refuse_practice_link(accountant_email, firm_ref, firm_name=None):
+        return {"error": "practice link unavailable this pass"}
+
+    monkeypatch.setattr("provisioning.ensure_practice_link", _refuse_practice_link)
+
+    tok = _token(target_client_company_id=CLIENT_ID)
+    resp = client.get(f"/sso/enter/?token={tok}")
+    assert resp.status_code == 302
+
+    with client.session_transaction() as sess:
+        assert str(ws_id) == sess.get("_user_id")
+        assert sess.get("practice_return_uid") is None
+
+    with canary_app.app_context():
+        from models import Account, CompanySettings, User
+
+        own = User.query.filter_by(email=alias_email).one()
+        assert CompanySettings.query.filter_by(user_id=own.id).one()
+        assert Account.query.filter_by(user_id=own.id).count() > 0
+
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert RIVERSIDE_NAME in html
+    assert SWITCHER_NAME not in html
+    assert 'action="/company/switch/' not in html
 
 
 def test_wo11001_hub_door_target_in_jwt_before_practice_email_redirect(
