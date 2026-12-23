@@ -283,8 +283,11 @@ def process_transaction_batch(
         return {
             'success': True, 'processed': 0, 'offset': offset,
             'next_offset': offset, 'applied': 0, 'explained': 0,
-            'total_unprocessed': total_unprocessed, 'remaining': 0,
-            'has_more': False, 'results': [],
+            'total_unprocessed': total_unprocessed,
+            # Work #11009 cure 2: empty window must not zero the banner count.
+            'remaining': total_unprocessed,
+            'has_more': offset < total_unprocessed,
+            'results': [],
             'ai_online': True,
         }
 
@@ -403,7 +406,7 @@ def process_transaction_batch(
         'from_history': from_history_count,
         'total_unprocessed': total_unprocessed,
         'remaining': remaining,
-        'has_more': remaining > 0,
+        'has_more': next_offset < remaining,
         'results': results,
         'ai_online': ai_online,
     }

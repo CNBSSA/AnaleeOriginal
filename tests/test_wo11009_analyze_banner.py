@@ -82,7 +82,8 @@ def test_wo11009_batch_remaining_matches_engine_after_partial_batch(
 
     assert engine == 5
     assert result['remaining'] == engine
-    assert result['has_more'] is True
+    assert result['next_offset'] == result['remaining']
+    assert result['has_more'] is False
     assert _legacy_remaining_estimate(
         result['total_unprocessed'], 5, result['next_offset'],
     ) == 0
@@ -180,7 +181,7 @@ def test_wo11009_shape_salary_no_account_still_remaining(
     assert not salary.account_id or transaction_needs_processing(salary)
     assert engine == 1
     assert result['remaining'] == 1
-    assert result['has_more'] is True
+    assert result['has_more'] is False
 
 
 def test_wo11009_shape_suggested_explanation_not_saved_still_remaining(
@@ -218,6 +219,7 @@ def test_wo11009_shape_suggested_explanation_not_saved_still_remaining(
     assert not (txn.explanation or '').strip()
     assert engine == 1
     assert result['remaining'] == 1
+    assert result['has_more'] is False
 
 
 def test_wo11009_api_process_batch_remaining_matches_engine(
@@ -273,10 +275,10 @@ def test_wo11009_mutation_legacy_remaining_formula_red():
         assert _legacy_remaining_estimate(10, 7, 3) == 3
 
 
-def test_wo11009_mutation_has_more_true_when_engine_positive_red(
+def test_wo11009_mutation_empty_batch_zeroes_remaining_red(
     app, analyze_user, analyze_file, monkeypatch,
 ):
-    """Dropping the engine recount must not report has_more=False while rows remain."""
+    """An empty batch must not report remaining=0 while the engine still has rows."""
     _add_transactions(app, analyze_user, analyze_file, count=2)
     account_id = _add_account(app, analyze_user)
     monkeypatch.setattr(
@@ -297,9 +299,58 @@ def test_wo11009_mutation_has_more_true_when_engine_positive_red(
         }),
     )
     with app.app_context():
-        result = process_transaction_batch(analyze_file, analyze_user, offset=0)
+        first = process_transaction_batch(analyze_file, analyze_user, offset=0)
         engine = count_unprocessed_transactions(analyze_file, analyze_user)
+        # Offset past the unprocessed window — the page's extra fetch shape.
+        empty = process_transaction_batch(
+            analyze_file, analyze_user, offset=first['next_offset'] + 99,
+        )
 
     assert engine == 1
+    assert empty['processed'] == 0
+    assert empty['total_unprocessed'] == engine
     with pytest.raises(AssertionError):
-        assert result['has_more'] is False
+        assert empty['remaining'] == 0
+
+
+def test_wo11009_whole_run_final_banner_matches_engine(
+    app, analyze_user, analyze_file, monkeypatch,
+):
+    """Mirrors batchProcessor.js: stop when has_more is false; banner reads last remaining."""
+    _add_transactions(app, analyze_user, analyze_file, count=12)
+    account_id = _add_account(app, analyze_user)
+    from services.bulk_suggestions import RowSuggestion
+
+    def _half_confident(rows, accounts, client=None, **kwargs):
+        out = {}
+        for position, row in enumerate(rows):
+            confident = position % 2 == 1
+            out[row['index']] = RowSuggestion(
+                index=row['index'],
+                account_id=account_id,
+                account_name='Bank Fees',
+                confidence=0.95 if confident else 0.10,
+                explanation='Auto explanation',
+            )
+        return out
+
+    monkeypatch.setattr('services.bulk_suggestions.suggest_for_rows', _half_confident)
+
+    offset = 0
+    last = None
+    batch_size = 10
+    with app.app_context():
+        for _ in range(20):
+            last = process_transaction_batch(
+                analyze_file, analyze_user, offset=offset, batch_size=batch_size,
+            )
+            if not last['has_more']:
+                break
+            offset = last['next_offset']
+        engine = count_unprocessed_transactions(analyze_file, analyze_user)
+
+    assert last is not None
+    assert engine == 6
+    assert last['remaining'] == engine
+    assert last['remaining'] > 0
+    assert last['has_more'] is False
