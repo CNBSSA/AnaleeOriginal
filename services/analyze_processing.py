@@ -387,7 +387,11 @@ def process_transaction_batch(
         if has_real_account_assignment(txn) and (txn.explanation or '').strip()
     )
     next_offset = offset + (processed_count - completed)
-    remaining = max(0, total_unprocessed - completed - next_offset)
+    # Banner + JS completion read this — must match the page's unprocessed_count
+    # (count_unprocessed_transactions), not a batch-window estimate. The old
+    # ``total_unprocessed - completed - next_offset`` arithmetic falsely hit 0
+    # while rows still lacked an account or explanation (Work #11009 / #11042).
+    remaining = count_unprocessed_transactions(file_id, user_id)
 
     payload = {
         'success': True,
