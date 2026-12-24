@@ -279,6 +279,25 @@ def upload():
         return redirect(url_for('bank_statements.upload'))
 
 
+@bank_statements.route('/upload/review/<int:staging_id>/cancel', methods=['GET', 'POST'])
+@login_required
+def cancel_staged_upload(staging_id):
+    """Discard a staged spreadsheet without importing any rows."""
+    staged = load_staged_review(staging_id, current_user.id)
+    if staged is None:
+        flash('That review session has expired — upload the file again.', 'error')
+        return redirect(url_for('bank_statements.upload'))
+
+    service = BankStatementService()
+    success, response = service.cancel_staged_spreadsheet(
+        current_user.id, staging_id)
+    if success:
+        flash('Import cancelled — nothing was saved.', 'info')
+    else:
+        flash(response.get('error', 'Could not cancel that review.'), 'error')
+    return redirect(url_for('bank_statements.upload'))
+
+
 @bank_statements.route('/upload/review/<int:staging_id>', methods=['GET'])
 @login_required
 def review_upload(staging_id):

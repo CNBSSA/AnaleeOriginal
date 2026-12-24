@@ -140,6 +140,7 @@ class BankStatementService:
         try:
             logger.info(
                 "Staging spreadsheet upload for user %s, account %s", user_id, account_id)
+            spreadsheet_staging.cleanup_abandoned_staged_uploads()
 
             upload = BankStatementUpload(
                 filename=secure_filename(file.filename),
@@ -277,6 +278,35 @@ class BankStatementService:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
 
+    def cancel_staged_spreadsheet(
+        self, user_id: int, staging_id: int,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Abandon a staged spreadsheet review — remove temp rows and processing record."""
+        upload = BankStatementUpload.query.filter_by(
+            id=staging_id, user_id=user_id).first()
+        if upload is None:
+            return False, {
+                'success': False,
+                'error': 'That review session has expired — upload the file again.',
+            }
+        if upload.status != 'processing':
+            return False, {
+                'success': False,
+                'error': 'That review session is no longer available.',
+            }
+        spreadsheet_staging.delete_staging(staging_id)
+        upload.set_error('Import cancelled before confirm.')
+        try:
+            db.session.commit()
+        except SQLAlchemyError as e:
+            db.session.rollback()
+            logger.error("Database error on spreadsheet cancel: %s", e, exc_info=True)
+            return False, {
+                'success': False,
+                'error': self.get_friendly_error_message('db_error', str(e)),
+            }
+        return True, {'success': True, 'cancelled': True}
+
     def confirm_staged_spreadsheet(
         self,
         user_id: int,
@@ -296,21 +326,26 @@ class BankStatementService:
                 'error': 'That review session has expired — upload the file again.',
             }
 
-        upload = BankStatementUpload.query.filter_by(
-            id=staging_id, user_id=user_id).first()
-        if upload is None or upload.status != 'processing':
-            return False, {
-                'success': False,
-                'error': 'That review session is no longer available.',
-            }
-
         if not parsed_rows:
             return False, {
                 'success': False,
                 'error': 'No valid rows to import. Please review the spreadsheet.',
             }
 
+        _SESSION_GONE = {
+            'success': False,
+            'error': 'That review session is no longer available.',
+        }
+
         try:
+            upload = (BankStatementUpload.query.filter_by(
+                id=staging_id, user_id=user_id)
+                .with_for_update()
+                .first())
+            if upload is None or upload.status != 'processing':
+                db.session.rollback()
+                return False, _SESSION_GONE
+
             uploaded_file = self.create_uploaded_file_record(
                 filename, user_id, bank_account_id=account_id)
             transactions = []
