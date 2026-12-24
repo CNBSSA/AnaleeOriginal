@@ -134,6 +134,10 @@ def test_upload_route_accepts_csv_with_sa_debit_credit_headers(canary_app):
     body = resp.get_json()
     assert resp.status_code == 200, body
     assert body["success"] is True
+    assert body.get("requires_review") is True
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    confirm_spreadsheet_review(client, account_id, body)
     with app.app_context():
         txs = Transaction.query.filter_by(user_id=user_id).order_by(
             Transaction.date

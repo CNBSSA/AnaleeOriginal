@@ -95,7 +95,11 @@ def test_duplicate_csv_upload_warns_and_aborts(canary_app):
         content_type='multipart/form-data',
         headers={'X-Requested-With': 'XMLHttpRequest'},
     )
-    assert r1.json.get('success') is True
+    body1 = r1.get_json()
+    assert body1.get('success') is True
+    assert body1.get('requires_review') is True
+    from test_wo11028_duplicate_message import _confirm_staged
+    _confirm_staged(client, bank_id, body1)
 
     with canary_app.app_context():
         count_after_first = Transaction.query.filter_by(user_id=uid).count()
@@ -137,9 +141,12 @@ def test_csv_upload_reports_skipped_rows(canary_app):
     )
     body = r.get_json()
     assert body.get('success') is True
+    assert body.get('requires_review') is True
     skipped = body.get('rows_skipped') or 0
     notes = body.get('processing_notes') or []
     assert skipped == 2 or any('2' in str(n) for n in notes), body
+    from test_wo11029_import_skipped_rows import _confirm_all_rows
+    _confirm_all_rows(client, bank_id, body)
     from models import db, Transaction
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=uid).count() == 6

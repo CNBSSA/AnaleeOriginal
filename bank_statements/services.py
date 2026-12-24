@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .models import BankStatementUpload, Transaction, UploadedFile
 from .excel_reader import BankStatementExcelReader
 from .skip_reporting import import_result_summary
+from . import staging as spreadsheet_staging
 from models import db
 import pandas as pd
 from utils.date_parsing import parse_statement_date_or_raise
@@ -113,33 +114,42 @@ class BankStatementService:
             logger.error(f"Database error while saving transactions: {str(e)}", exc_info=True)
             raise
 
-    def process_upload(
+    def _dataframe_to_review_rows(self, df: pd.DataFrame) -> List[Dict[str, Any]]:
+        return [
+            {
+                'date': row['Date'].strftime('%Y-%m-%d')
+                if hasattr(row['Date'], 'strftime')
+                else str(row['Date']),
+                'description': str(row['Description']),
+                'amount': float(row['Amount']),
+                'confidence': 1.0,
+                'statement_notice': False,
+            }
+            for _, row in df.iterrows()
+        ]
+
+    def prepare_spreadsheet_upload(
         self,
         file,
         account_id: int,
         user_id: int,
-        *,
-        confirm_duplicates: bool = False,
     ) -> Tuple[bool, Dict[str, Any]]:
-        """
-        Process a bank statement upload with enhanced error handling and validation
-        Returns (success, response_data)
-        """
+        """Parse a spreadsheet and stage rows for user review — no transactions yet."""
         temp_path = None
+        upload = None
         try:
-            logger.info(f"Starting to process upload for user {user_id}, account {account_id}")
+            logger.info(
+                "Staging spreadsheet upload for user %s, account %s", user_id, account_id)
 
-            # Create upload record
             upload = BankStatementUpload(
                 filename=secure_filename(file.filename),
                 account_id=account_id,
                 user_id=user_id,
-                status='processing'
+                status='processing',
             )
             db.session.add(upload)
             db.session.commit()
 
-            # Validate file extension
             file_ext = os.path.splitext(secure_filename(file.filename))[1].lower()
             if file_ext not in ['.csv', '.xlsx']:
                 error_msg = self.get_friendly_error_message('file_type')
@@ -148,19 +158,12 @@ class BankStatementService:
                 return False, {
                     'success': False,
                     'error': error_msg,
-                    'error_type': 'file_type'
+                    'error_type': 'file_type',
                 }
 
-            # Save file temporarily — under a UNIQUE name (2026-09-30). This used
-            # to be /tmp/<the uploaded file's name>, so two users uploading
-            # "statement.xlsx" at the same moment wrote the same path: one
-            # user's rows could be read into the other user's account, and the
-            # first request's cleanup deleted the second's file mid-read.
-            # mkstemp creates the file atomically with a random name (mode
-            # 0600); the extension is kept because the reader picks CSV vs
-            # Excel by it.
             try:
-                fd, temp_path = tempfile.mkstemp(prefix='analee-upload-', suffix=file_ext)
+                fd, temp_path = tempfile.mkstemp(
+                    prefix='analee-upload-', suffix=file_ext)
                 os.close(fd)
                 file.save(temp_path)
             except Exception as e:
@@ -170,10 +173,9 @@ class BankStatementService:
                 return False, {
                     'success': False,
                     'error': error_msg,
-                    'error_type': 'file_save_error'
+                    'error_type': 'file_save_error',
                 }
 
-            # Process file and create transactions
             try:
                 df = self.excel_reader.read_excel(temp_path)
                 rows_skipped = len(self.excel_reader.last_rows_skipped)
@@ -181,8 +183,6 @@ class BankStatementService:
 
                 if df is None or df.empty:
                     reader_errors = self.excel_reader.get_errors()
-                    # A file whose layout could not be read is not "empty":
-                    # say what was wrong, in the reader's own words.
                     error_type = 'unreadable' if reader_errors else 'empty_file'
                     details = '; '.join(reader_errors) or 'No readable rows'
                     error_msg = self.get_friendly_error_message(error_type, details)
@@ -195,23 +195,14 @@ class BankStatementService:
                         'details': reader_errors,
                     }
 
-                candidate_rows = [
-                    {
-                        'date': row['Date'].strftime('%Y-%m-%d')
-                        if hasattr(row['Date'], 'strftime')
-                        else str(row['Date']),
-                        'description': str(row['Description']),
-                        'amount': float(row['Amount']),
-                    }
-                    for _, row in df.iterrows()
-                ]
-                dup_flags = self._flag_spreadsheet_duplicates(
-                    candidate_rows, user_id, account_id)
-                duplicate_count = sum(1 for r in dup_flags if r.get('duplicate'))
+                review_rows = self._dataframe_to_review_rows(df)
+                review_rows = self._flag_spreadsheet_duplicates(
+                    review_rows, user_id, account_id)
+                duplicate_count = sum(1 for r in review_rows if r.get('duplicate'))
 
-                if duplicate_count == len(candidate_rows):
+                if duplicate_count == len(review_rows):
                     existing = self._existing_import_for_row(
-                        user_id, candidate_rows[0])
+                        user_id, review_rows[0])
                     error_msg = self._duplicate_statement_refusal_message(
                         file.filename, existing)
                     upload.set_error(error_msg)
@@ -228,55 +219,28 @@ class BankStatementService:
                         'processing_notes': processing_notes,
                     }
 
-                if duplicate_count:
-                    keep_indexes = {
-                        i for i, row in enumerate(dup_flags) if not row.get('duplicate')
-                    }
-                    df = df.iloc[sorted(keep_indexes)].reset_index(drop=True)
-                    processing_notes.append(
-                        f'Skipped {duplicate_count} row(s) already in your books '
-                        f'(same date, amount and description).'
-                    )
-                uploaded_file = self.create_uploaded_file_record(
-                    file.filename, user_id, bank_account_id=account_id)
-
-                transactions = self.create_transactions(
-                    df, account_id, user_id, uploaded_file.id
-                )
-                if not transactions:
-                    db.session.delete(uploaded_file)
-                    db.session.commit()
-                    error_msg = self.get_friendly_error_message(
-                        'empty_file', 'No valid transactions after parsing'
-                    )
-                    upload.set_error(error_msg)
-                    db.session.commit()
-                    return False, {
-                        'success': False,
-                        'error': error_msg,
-                        'error_type': 'empty_file',
-                    }
-
-                self.save_transactions(transactions)
-
-                # Update upload status
-                upload.set_success(
-                    f"Successfully processed {len(transactions)} transactions"
-                )
-                db.session.commit()
-
-                processed = len(transactions)
-                return True, {
-                    'success': True,
-                    'message': 'File processed successfully',
-                    'transactions_processed': processed,
-                    'upload_id': upload.id,
-                    'file_id': uploaded_file.id,
+                spreadsheet_staging.save_staging(upload.id, {
+                    'user_id': user_id,
+                    'account_id': account_id,
+                    'filename': secure_filename(file.filename),
+                    'rows': review_rows,
                     'rows_skipped': rows_skipped,
                     'processing_notes': processing_notes,
-                    'import_result_summary': import_result_summary(
-                        processed, rows_skipped, processing_notes),
                     'skipped_rows': list(self.excel_reader.last_rows_skipped),
+                })
+
+                return True, {
+                    'success': True,
+                    'requires_review': True,
+                    'staging_id': upload.id,
+                    'transactions_processed': 0,
+                    'rows_parsed': len(review_rows),
+                    'rows_skipped': rows_skipped,
+                    'processing_notes': processing_notes,
+                    'duplicate_count': duplicate_count,
+                    'skipped_rows': list(self.excel_reader.last_rows_skipped),
+                    'review_rows': review_rows,
+                    'filename': secure_filename(file.filename),
                 }
 
             except ValueError as e:
@@ -286,7 +250,7 @@ class BankStatementService:
                 return False, {
                     'success': False,
                     'error': error_msg,
-                    'error_type': 'processing_error'
+                    'error_type': 'processing_error',
                 }
             except SQLAlchemyError as e:
                 error_msg = self.get_friendly_error_message('db_error', str(e))
@@ -295,13 +259,13 @@ class BankStatementService:
                 return False, {
                     'success': False,
                     'error': error_msg,
-                    'error_type': 'db_error'
+                    'error_type': 'db_error',
                 }
 
         except Exception as e:
-            logger.error(f"Error processing bank statement: {str(e)}", exc_info=True)
+            logger.error("Error staging bank statement: %s", e, exc_info=True)
             error_msg = self.get_friendly_error_message('unknown', str(e))
-            if 'upload' in locals():
+            if upload is not None:
                 upload.set_error(error_msg)
                 db.session.commit()
             return False, {
@@ -310,10 +274,93 @@ class BankStatementService:
                 'error_type': 'unknown',
             }
         finally:
-            # Clean up temporary file
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
-                logger.info("Cleaned up temporary file")
+
+    def confirm_staged_spreadsheet(
+        self,
+        user_id: int,
+        staging_id: int,
+        parsed_rows: List[Tuple[datetime, str, float]],
+        *,
+        account_id: int,
+        filename: str,
+        rows_skipped: int = 0,
+        processing_notes: Optional[List[str]] = None,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Persist ticked spreadsheet rows after user confirm."""
+        staged = spreadsheet_staging.load_staging(staging_id, user_id)
+        if staged is None:
+            return False, {
+                'success': False,
+                'error': 'That review session has expired — upload the file again.',
+            }
+
+        upload = BankStatementUpload.query.filter_by(
+            id=staging_id, user_id=user_id).first()
+        if upload is None or upload.status != 'processing':
+            return False, {
+                'success': False,
+                'error': 'That review session is no longer available.',
+            }
+
+        if not parsed_rows:
+            return False, {
+                'success': False,
+                'error': 'No valid rows to import. Please review the spreadsheet.',
+            }
+
+        try:
+            uploaded_file = self.create_uploaded_file_record(
+                filename, user_id, bank_account_id=account_id)
+            transactions = []
+            for txn_date, description, amount in parsed_rows:
+                transactions.append(Transaction(
+                    date=txn_date,
+                    description=description[:200],
+                    amount=float(amount),
+                    user_id=user_id,
+                    account_id=account_id,
+                    file_id=uploaded_file.id,
+                ))
+            self.save_transactions(transactions)
+            upload.set_success(
+                f"Imported {len(transactions)} transaction(s) after review")
+            db.session.commit()
+            spreadsheet_staging.delete_staging(staging_id)
+
+            notes = list(processing_notes or staged.get('processing_notes') or [])
+            skipped = rows_skipped if rows_skipped else int(staged.get('rows_skipped') or 0)
+            processed = len(transactions)
+            return True, {
+                'success': True,
+                'transactions_processed': processed,
+                'upload_id': upload.id,
+                'file_id': uploaded_file.id,
+                'rows_skipped': skipped,
+                'processing_notes': notes,
+                'import_result_summary': import_result_summary(
+                    processed, skipped, notes),
+            }
+        except SQLAlchemyError as e:
+            db.session.rollback()
+            logger.error("Database error on spreadsheet confirm: %s", e, exc_info=True)
+            return False, {
+                'success': False,
+                'error': self.get_friendly_error_message('db_error', str(e)),
+            }
+
+    def process_upload(
+        self,
+        file,
+        account_id: int,
+        user_id: int,
+        *,
+        confirm_duplicates: bool = False,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Stage a spreadsheet for review (legacy name — import happens on confirm)."""
+        _ = confirm_duplicates  # removed; duplicates handled on review screen
+        return self.prepare_spreadsheet_upload(file, account_id, user_id)
 
     def _existing_import_for_row(
         self, user_id: int, row: Dict[str, Any],
