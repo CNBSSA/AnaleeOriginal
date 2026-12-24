@@ -19,6 +19,30 @@ FNB_SPECIMEN = (
 )
 
 
+def _client_with_two_banks(canary_app, email='w11011two@test.com', username='w11011two'):
+    from models import db, User, CompanySettings, Account
+
+    with canary_app.app_context():
+        user = User(username=username, email=email, subscription_status='active')
+        user.set_password(PASSWORD)
+        db.session.add(user)
+        db.session.commit()
+        db.session.add(CompanySettings(
+            user_id=user.id, company_name='WO11011', financial_year_end=2))
+        bank_a = Account(
+            link='ca.810.001', name='Bank A', category='Assets',
+            user_id=user.id, is_active=True)
+        bank_b = Account(
+            link='ca.810.002', name='Bank B', category='Assets',
+            user_id=user.id, is_active=True)
+        db.session.add_all([bank_a, bank_b])
+        db.session.commit()
+        bank_a_id, bank_b_id, uid = bank_a.id, bank_b.id, user.id
+    client = canary_app.test_client()
+    client.post('/auth/login', data={'email': email, 'password': PASSWORD})
+    return client, uid, bank_a_id, bank_b_id
+
+
 def _client_with_bank(canary_app, email='w11011@test.com', username='w11011'):
     from models import db, User, CompanySettings, Account
 
@@ -274,3 +298,96 @@ def test_mutation_import_all_rows_ignoring_ticks_red(canary_app, monkeypatch):
         count = Transaction.query.filter_by(user_id=uid).count()
     with pytest.raises(AssertionError):
         assert count == 1
+
+
+def test_confirm_honours_review_form_account_over_staged(canary_app):
+    """Upload stages under account A; review form chooses B → rows land on B."""
+    from models import Transaction, UploadedFile, db
+
+    client, uid, bank_a, bank_b = _client_with_two_banks(canary_app)
+    simple = (
+        b'Date,Description,Amount\n'
+        b'2025-04-10,ON B,100.00\n'
+    )
+    body = _upload_csv(client, bank_a, simple, 'ab.csv').get_json()
+    staged = body['staging_id']
+    rows = [{'date': '2025-04-10', 'description': 'ON B', 'amount': 100.0}]
+    confirm = _confirm_review(client, staged, bank_b, rows)
+    assert confirm.status_code == 302
+    with canary_app.app_context():
+        txns = Transaction.query.filter_by(user_id=uid).all()
+        assert len(txns) == 1
+        assert txns[0].account_id == bank_b
+        assert Transaction.query.filter_by(user_id=uid, account_id=bank_a).count() == 0
+        uf = UploadedFile.query.filter_by(user_id=uid).one()
+        assert uf.bank_account_id == bank_b
+
+
+def test_staged_spreadsheet_isolated_per_user_review_and_confirm(canary_app):
+    from models import Transaction, db
+
+    victim_client, victim_uid, victim_bank = _client_with_bank(
+        canary_app, email='w11011v@test.com', username='w11011v')
+    attacker_client, _, attacker_bank = _client_with_bank(
+        canary_app, email='w11011att@test.com', username='w11011att')
+    csv_bytes = b'Date,Description,Amount\n2025-04-10,VICTIM,10.00\n'
+    body = _upload_csv(victim_client, victim_bank, csv_bytes, 'v.csv').get_json()
+    staged = body['staging_id']
+
+    review = attacker_client.get(f'/bank-statements/upload/review/{staged}')
+    assert review.status_code == 302
+    assert 'upload' in (review.headers.get('Location') or '')
+
+    rows = [{'date': '2025-04-10', 'description': 'VICTIM', 'amount': 10.0}]
+    confirm = _confirm_review(attacker_client, staged, attacker_bank, rows)
+    assert confirm.status_code == 302
+    with canary_app.app_context():
+        assert Transaction.query.filter_by(user_id=victim_uid).count() == 0
+        assert Transaction.query.filter_by(description='VICTIM').count() == 0
+
+
+def test_confirm_refuses_foreign_account_choice(canary_app):
+    from models import Transaction, db
+
+    owner_client, owner_uid, owner_bank = _client_with_bank(
+        canary_app, email='w11011own@test.com', username='w11011own')
+    other_client, _, other_bank = _client_with_bank(
+        canary_app, email='w11011oth@test.com', username='w11011oth')
+    csv_bytes = b'Date,Description,Amount\n2025-04-11,KEEP,5.00\n'
+    body = _upload_csv(owner_client, owner_bank, csv_bytes, 'own.csv').get_json()
+    staged = body['staging_id']
+    rows = [{'date': '2025-04-11', 'description': 'KEEP', 'amount': 5.0}]
+    confirm = _confirm_review(owner_client, staged, other_bank, rows)
+    assert confirm.status_code == 302
+    with canary_app.app_context():
+        assert Transaction.query.filter_by(user_id=owner_uid).count() == 0
+
+
+def test_mutation_confirm_uses_staged_account_ignores_form_red(
+        canary_app, monkeypatch):
+    """Named RED (c): ignoring form account_id must fail form-over-staged test."""
+    import bank_statements.routes as bs_routes
+
+    def _force_staged_only(staged_account_id, user_id):
+        account = bs_routes.Account.query.filter_by(
+            id=staged_account_id, user_id=user_id).first()
+        if account is None:
+            return None, 'gone'
+        return account, None
+
+    monkeypatch.setattr(
+        bs_routes, '_resolve_spreadsheet_confirm_account', _force_staged_only)
+
+    client, uid, bank_a, bank_b = _client_with_two_banks(
+        canary_app, email='w11011mutc@test.com', username='w11011mutc')
+    from models import Transaction
+
+    simple = b'Date,Description,Amount\n2025-04-10,ON B,100.00\n'
+    body = _upload_csv(client, bank_a, simple).get_json()
+    rows = [{'date': '2025-04-10', 'description': 'ON B', 'amount': 100.0}]
+    _confirm_review(client, body['staging_id'], bank_b, rows)
+    with canary_app.app_context():
+        txn = Transaction.query.filter_by(user_id=uid).one()
+        on_b = txn.account_id == bank_b
+    with pytest.raises(AssertionError):
+        assert on_b

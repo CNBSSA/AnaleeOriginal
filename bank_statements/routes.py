@@ -19,6 +19,42 @@ from .user_bank_accounts import (
     ensure_entity_chart_for_upload,
     query_user_bank_accounts,
 )
+
+
+def _resolve_spreadsheet_confirm_account(staged_account_id: int, user_id: int):
+    """Honor the review form's bank account, like ``ocr.confirm_receipt``.
+
+    A non-empty ``account_id`` in the POST must belong to the user and be a
+    bank-type account; otherwise nothing is imported. Blank falls back to the
+    account chosen at upload (staged).
+    """
+    raw = (request.form.get('account_id') or '').strip()
+    if raw:
+        try:
+            chosen_id = int(raw)
+        except (TypeError, ValueError):
+            return None, (
+                'Nothing was imported: choose a valid bank account on the '
+                'review screen, or leave the selector blank to use the account '
+                'from upload.'
+            )
+        bank_by_id = {
+            acc.id: acc for acc in query_user_bank_accounts(user_id)}
+        account = bank_by_id.get(chosen_id)
+        if account is None:
+            return None, (
+                'Nothing was imported: that bank account is not yours or is '
+                'not available for statement import.'
+            )
+        return account, None
+
+    account = Account.query.filter_by(
+        id=staged_account_id, user_id=user_id).first()
+    if account is None:
+        return None, (
+            'Nothing was imported: the bank account is no longer available.'
+        )
+    return account, None
 from .reconciliation import ReconciliationService
 from models import Account, BankStatementUpload, db, Transaction
 
@@ -308,13 +344,13 @@ def confirm_upload():
         flash('That review session has expired — upload the file again.', 'error')
         return redirect(url_for('bank_statements.upload'))
 
-    account_id = staged['account_id']
-    account = Account.query.filter_by(
-        id=account_id, user_id=current_user.id).first()
+    account, account_error = _resolve_spreadsheet_confirm_account(
+        staged['account_id'], current_user.id)
     if account is None:
-        flash('Nothing was imported: the bank account is no longer available.',
-              'error')
-        return redirect(url_for('bank_statements.upload'))
+        flash(account_error, 'error')
+        return redirect(url_for(
+            'bank_statements.review_upload', staging_id=staging_id))
+    account_id = account.id
 
     parsed_rows = _parse_spreadsheet_confirm_rows()
     if not parsed_rows:
