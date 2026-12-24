@@ -45,12 +45,14 @@ def postgres_app():
         db.drop_all()
 
 
-def _pg_user_bank(app):
+def _pg_user_bank(app, *, stem: str):
+    """One distinct tenant per PostgreSQL test (module-scoped DB is not reset between tests)."""
     from models import Account, CompanySettings, User, db
 
+    username = f'wo11492_{stem}'
     with app.app_context():
         user = User(
-            username='wo11492pg', email='wo11492pg@test.com',
+            username=username, email=f'{username}@test.com',
             subscription_status='active')
         user.set_password(PASSWORD)
         db.session.add(user)
@@ -94,7 +96,7 @@ def _stage_upload(app, user_id, bank_id):
 @requires_postgres
 def test_wo11492_rule_concurrent_confirms_exactly_one_import(postgres_app):
     """Rule: concurrent confirms — exactly one imports; txn count equals staged rows."""
-    user_id, bank_id = _pg_user_bank(postgres_app)
+    user_id, bank_id = _pg_user_bank(postgres_app, stem='concurrent')
     staging_id, parsed_rows, expected_count = _stage_upload(
         postgres_app, user_id, bank_id)
     barrier = threading.Barrier(2)
@@ -231,7 +233,7 @@ def test_wo11492_abandoned_staging_cleaned_after_max_age(canary_app):
 @requires_postgres
 def test_wo11492_rule_confirm_racing_cancel_exactly_one_wins(postgres_app):
     """Rule: confirm vs cancel — one wins; loser refuses and changes nothing extra."""
-    user_id, bank_id = _pg_user_bank(postgres_app)
+    user_id, bank_id = _pg_user_bank(postgres_app, stem='confirm_cancel')
     staging_id, parsed_rows, expected_count = _stage_upload(
         postgres_app, user_id, bank_id)
     barrier = threading.Barrier(2)
