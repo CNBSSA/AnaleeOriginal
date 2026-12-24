@@ -58,6 +58,8 @@ class BankStatementService:
         filename: str,
         user_id: int,
         bank_account_id: Optional[int] = None,
+        *,
+        commit: bool = True,
     ) -> UploadedFile:
         """
         Create a record for the uploaded file
@@ -68,7 +70,10 @@ class BankStatementService:
             bank_account_id=bank_account_id,
         )
         db.session.add(uploaded_file)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return uploaded_file
 
     def create_transactions(
@@ -101,18 +106,34 @@ class BankStatementService:
 
         return transactions
 
-    def save_transactions(self, transactions: List[Transaction]) -> bool:
+    def save_transactions(
+        self, transactions: List[Transaction], *, commit: bool = True,
+    ) -> bool:
         """
         Save transactions to database with error handling
         """
         try:
             db.session.add_all(transactions)
-            db.session.commit()
+            if commit:
+                db.session.commit()
             return True
         except SQLAlchemyError as e:
             db.session.rollback()
             logger.error(f"Database error while saving transactions: {str(e)}", exc_info=True)
             raise
+
+    def _lock_staged_upload(
+        self, user_id: int, staging_id: int,
+    ) -> Optional[BankStatementUpload]:
+        """Row-lock a staged upload; return it only while still ``processing``."""
+        upload = (BankStatementUpload.query.filter_by(
+            id=staging_id, user_id=user_id)
+            .with_for_update()
+            .first())
+        if upload is None or upload.status != 'processing':
+            db.session.rollback()
+            return None
+        return upload
 
     def _dataframe_to_review_rows(self, df: pd.DataFrame) -> List[Dict[str, Any]]:
         return [
@@ -282,22 +303,24 @@ class BankStatementService:
         self, user_id: int, staging_id: int,
     ) -> Tuple[bool, Dict[str, Any]]:
         """Abandon a staged spreadsheet review — remove temp rows and processing record."""
-        upload = BankStatementUpload.query.filter_by(
-            id=staging_id, user_id=user_id).first()
-        if upload is None:
+        staged = spreadsheet_staging.load_staging(staging_id, user_id)
+        if staged is None:
             return False, {
                 'success': False,
                 'error': 'That review session has expired — upload the file again.',
             }
-        if upload.status != 'processing':
-            return False, {
-                'success': False,
-                'error': 'That review session is no longer available.',
-            }
-        spreadsheet_staging.delete_staging(staging_id)
-        upload.set_error('Import cancelled before confirm.')
+        _SESSION_GONE = {
+            'success': False,
+            'error': 'That review session is no longer available.',
+        }
         try:
+            upload = self._lock_staged_upload(user_id, staging_id)
+            if upload is None:
+                return False, _SESSION_GONE
+            upload.set_error('Import cancelled before confirm.')
             db.session.commit()
+            spreadsheet_staging.delete_staging(staging_id)
+            return True, {'success': True, 'cancelled': True}
         except SQLAlchemyError as e:
             db.session.rollback()
             logger.error("Database error on spreadsheet cancel: %s", e, exc_info=True)
@@ -305,7 +328,6 @@ class BankStatementService:
                 'success': False,
                 'error': self.get_friendly_error_message('db_error', str(e)),
             }
-        return True, {'success': True, 'cancelled': True}
 
     def confirm_staged_spreadsheet(
         self,
@@ -338,16 +360,17 @@ class BankStatementService:
         }
 
         try:
-            upload = (BankStatementUpload.query.filter_by(
-                id=staging_id, user_id=user_id)
-                .with_for_update()
-                .first())
-            if upload is None or upload.status != 'processing':
-                db.session.rollback()
+            upload = self._lock_staged_upload(user_id, staging_id)
+            if upload is None:
                 return False, _SESSION_GONE
 
+            # Claim the staging row before any other commit can release the lock.
+            upload.status = 'completed'
+            upload.processing_notes = 'Spreadsheet import in progress'
+            db.session.flush()
+
             uploaded_file = self.create_uploaded_file_record(
-                filename, user_id, bank_account_id=account_id)
+                filename, user_id, bank_account_id=account_id, commit=False)
             transactions = []
             for txn_date, description, amount in parsed_rows:
                 transactions.append(Transaction(
@@ -358,7 +381,7 @@ class BankStatementService:
                     account_id=account_id,
                     file_id=uploaded_file.id,
                 ))
-            self.save_transactions(transactions)
+            self.save_transactions(transactions, commit=False)
             upload.set_success(
                 f"Imported {len(transactions)} transaction(s) after review")
             db.session.commit()

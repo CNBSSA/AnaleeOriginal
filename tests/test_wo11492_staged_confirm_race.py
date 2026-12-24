@@ -153,6 +153,30 @@ def test_wo11492_rule_sequential_second_confirm_imports_nothing(canary_app):
         assert Transaction.query.filter_by(user_id=uid).count() == 2
 
 
+def _post_cancel_staged(client, staging_id):
+    return client.post(f'/bank-statements/upload/review/{staging_id}/cancel', data={})
+
+
+def test_wo11492_get_cancel_changes_nothing(canary_app):
+    client, uid, bank_id = _client_with_bank(
+        canary_app, email='wo11492get@test.com', username='wo11492get')
+    body = _upload_csv(client, bank_id, FNB_SPECIMEN).get_json()
+    staged = body['staging_id']
+    path = spreadsheet_staging._path(staged)
+    assert os.path.isfile(path)
+
+    resp = client.get(f'/bank-statements/upload/review/{staged}/cancel')
+    assert resp.status_code == 405
+    assert os.path.isfile(path)
+    with canary_app.app_context():
+        from models import BankStatementUpload, Transaction, db
+
+        assert Transaction.query.filter_by(user_id=uid).count() == 0
+        upload = db.session.get(BankStatementUpload, staged)
+        assert upload is not None
+        assert upload.status == 'processing'
+
+
 def test_wo11492_cancel_removes_staging_file_and_processing_record(canary_app):
     client, uid, bank_id = _client_with_bank(
         canary_app, email='wo11492cancel@test.com', username='wo11492cancel')
@@ -161,7 +185,7 @@ def test_wo11492_cancel_removes_staging_file_and_processing_record(canary_app):
     path = spreadsheet_staging._path(staged)
     assert os.path.isfile(path)
 
-    resp = client.get(f'/bank-statements/upload/review/{staged}/cancel')
+    resp = _post_cancel_staged(client, staged)
     assert resp.status_code == 302
     assert not os.path.isfile(path)
     with canary_app.app_context():
@@ -202,3 +226,62 @@ def test_wo11492_abandoned_staging_cleaned_after_max_age(canary_app):
         upload = db.session.get(BankStatementUpload, staged)
         assert upload.status == 'failed'
     assert not os.path.isfile(path)
+
+
+@requires_postgres
+def test_wo11492_rule_confirm_racing_cancel_exactly_one_wins(postgres_app):
+    """Rule: confirm vs cancel — one wins; loser refuses and changes nothing extra."""
+    user_id, bank_id = _pg_user_bank(postgres_app)
+    staging_id, parsed_rows, expected_count = _stage_upload(
+        postgres_app, user_id, bank_id)
+    barrier = threading.Barrier(2)
+    outcomes: list[tuple[str, bool, dict]] = []
+    lock = threading.Lock()
+
+    def _confirm():
+        with postgres_app.app_context():
+            barrier.wait()
+            ok, resp = BankStatementService().confirm_staged_spreadsheet(
+                user_id, staging_id, parsed_rows,
+                account_id=bank_id, filename='race.csv')
+            with lock:
+                outcomes.append(('confirm', ok, resp))
+
+    def _cancel():
+        with postgres_app.app_context():
+            barrier.wait()
+            ok, resp = BankStatementService().cancel_staged_spreadsheet(
+                user_id, staging_id)
+            with lock:
+                outcomes.append(('cancel', ok, resp))
+
+    threads = [
+        threading.Thread(target=_confirm),
+        threading.Thread(target=_cancel),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert len(outcomes) == 2
+    winners = [o for o in outcomes if o[1]]
+    losers = [o for o in outcomes if not o[1]]
+    assert len(winners) == 1
+    assert len(losers) == 1
+    assert losers[0][2].get('error') == 'That review session is no longer available.'
+
+    with postgres_app.app_context():
+        from models import BankStatementUpload, Transaction, db
+
+        txn_count = Transaction.query.filter_by(user_id=user_id).count()
+        upload = db.session.get(BankStatementUpload, staging_id)
+        assert upload is not None
+        if winners[0][0] == 'confirm':
+            assert txn_count == expected_count
+            assert upload.status == 'completed'
+            assert 'Import cancelled' not in (upload.error_message or '')
+        else:
+            assert txn_count == 0
+            assert upload.status == 'failed'
+            assert upload.error_message == 'Import cancelled before confirm.'
