@@ -101,8 +101,15 @@ def test_canary_full_journey(canary_app):
     resp = client.post("/bank-statements/upload", data={
         "account": str(account_id),
         "file": (io.BytesIO(xlsx), "canary.xlsx"),
-    }, content_type="multipart/form-data", follow_redirects=True)
-    assert resp.status_code == 200, "upload did not complete"
+    }, content_type="multipart/form-data",
+                       headers={"X-Requested-With": "XMLHttpRequest"})
+    assert resp.status_code == 200, resp.get_data(as_text=True)[:400]
+    body = resp.get_json()
+    assert body.get("success") is True, body
+    assert body.get("requires_review") is True
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    confirm_spreadsheet_review(client, account_id, body)
 
     with app.app_context():
         count = Transaction.query.filter_by(user_id=user_id).count()

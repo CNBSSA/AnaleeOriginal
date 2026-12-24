@@ -328,25 +328,18 @@ def import_statement():
     if doc["route"] == "table":
         from bank_statements.services import BankStatementService
         storage = FileStorage(stream=io.BytesIO(content), filename=name)
-        success, response = BankStatementService().process_upload(
+        success, response = BankStatementService().prepare_spreadsheet_upload(
             file=storage, account_id=int(account_id), user_id=current_user.id)
         if not success:
             flash(response.get("error", "Import failed."), "error")
             for detail in response.get("details") or []:
                 flash(detail, "warning")
             return redirect(url_for("fileit.statements"))
-        started = False
-        if response.get("file_id"):
-            try:
-                from services.auto_process import schedule_file_autoprocess
-                started = schedule_file_autoprocess(
-                    current_app._get_current_object(), response["file_id"], current_user.id)
-            except Exception:  # noqa: BLE001
-                logger.exception("Could not schedule auto-process")
-        flash(f"Imported {name} from FileIt.", "success")
-        if started:
-            flash("Analee is categorising and explaining the rows now — open "
-                  "Analyze Data in a minute to review what needs your eye.", "info")
+        if response.get("requires_review"):
+            flash(f"{name} is ready to review — confirm the rows to import.", "info")
+            return redirect(url_for(
+                "bank_statements.review_upload",
+                staging_id=response["staging_id"]))
         return redirect(url_for("bank_statements.upload"))
 
     # PDF: the same extraction + review screen as the PDF upload page; the

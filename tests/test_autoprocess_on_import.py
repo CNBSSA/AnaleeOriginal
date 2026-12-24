@@ -122,7 +122,11 @@ def test_both_import_paths_start_it():
     from ocr import routes as ocr_routes
 
     csv_source = inspect.getsource(bs_routes.upload)
-    assert 'schedule_file_autoprocess' in csv_source, "CSV/Excel import never starts it"
+    assert 'schedule_file_autoprocess' not in csv_source, (
+        "CSV/Excel upload must not start auto-process before confirm")
+    confirm_source = inspect.getsource(bs_routes.confirm_upload)
+    assert 'schedule_file_autoprocess' in confirm_source, (
+        "CSV/Excel confirm must start auto-process")
 
     ocr_source = inspect.getsource(ocr_routes.confirm_receipt)
     assert '_start_autoprocess' in ocr_source, "PDF import never starts it"

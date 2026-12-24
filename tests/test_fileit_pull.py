@@ -109,8 +109,25 @@ def test_a_csv_is_imported_through_the_upload_service(canary_app, monkeypatch):
     account_id, ws_id = _account_id(canary_app)
     r = client.post("/fileit/statements/import",
                     data={"document_id": "d-csv", "account_id": str(account_id)},
-                    follow_redirects=True)
-    assert b"Imported FNB March.csv from FileIt" in r.data
+                    follow_redirects=False)
+    assert r.status_code == 302
+    review = client.get(r.headers["Location"])
+    assert b"FNB March.csv" in review.data
+    import re
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    staging = re.search(rb'name="staging_id" value="(\d+)"', review.data)
+    assert staging, "review screen missing staging_id"
+    staged_id = int(staging.group(1))
+    from bank_statements.staging import load_staging
+    with canary_app.app_context():
+        staged = load_staging(staged_id, ws_id)
+    assert staged is not None
+    confirm_spreadsheet_review(client, account_id, {
+        "staging_id": staged_id,
+        "filename": staged["filename"],
+        "review_rows": staged["rows"],
+    })
     from models import Transaction, UploadedFile
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=ws_id).count() == 2
