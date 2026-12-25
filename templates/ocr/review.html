@@ -247,9 +247,17 @@
         <button type="submit" class="btn btn-success">
             <i class="fas fa-check"></i> Confirm &amp; import
         </button>
+        {% if not spreadsheet_cancel_post %}
         <a href="{{ cancel_url or url_for('ocr.upload_statement') }}"
            class="btn btn-outline-secondary">Cancel</a>
+        {% endif %}
     </form>
+    {% if spreadsheet_cancel_post %}
+    <form method="post" action="{{ cancel_url }}" class="d-inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <button type="submit" class="btn btn-outline-secondary">Cancel</button>
+    </form>
+    {% endif %}
 </div>
 <script>
 (function () {

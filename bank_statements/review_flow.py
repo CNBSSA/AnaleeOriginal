@@ -42,7 +42,9 @@ def render_spreadsheet_review(
         report_card=report_card,
         extraction_method=None,
         confirm_url=url_for('bank_statements.confirm_upload'),
-        cancel_url=url_for('bank_statements.upload'),
+        cancel_url=url_for(
+            'bank_statements.cancel_staged_upload', staging_id=staging_id),
+        spreadsheet_cancel_post=True,
         staging_id=staging_id,
         spreadsheet_processing_notes=processing_notes or [],
         review_intro=(
