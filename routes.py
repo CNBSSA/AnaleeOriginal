@@ -1313,17 +1313,17 @@ def generate_insights():
         insights = insights_generator.generate_insights(transaction_data)
 
         if insights.get('success'):
-            # Parse AI response and structure it
-            financial_advice = {
-                'key_insights': _parse_insights(insights['insights']),
-                'risk_factors': _extract_risk_factors(insights['insights']),
-                'optimization_opportunities': _extract_opportunities(insights['insights']),
-                'strategic_recommendations': _extract_recommendations(insights['insights']),
-                'statement_analysis': insights.get('statement_analysis') or statement_analysis,
-                'analysis_type': insights.get('analysis_type', 'ai_powered'),
-                'cash_flow_analysis': cash_flow_analysis_from_statement(
-                    transaction_data, statement_analysis),
-            }
+            from utils.insights_contract import assemble_financial_insights_payload
+
+            gen_stmt = insights.get('statement_analysis')
+            merged_stmt = gen_stmt if gen_stmt is not None else statement_analysis
+            financial_advice = assemble_financial_insights_payload(
+                insights,
+                statement_analysis=merged_stmt,
+                cash_flow_analysis=cash_flow_analysis_from_statement(
+                    transaction_data, merged_stmt),
+                for_api=False,
+            )
             session['financial_advice'] = financial_advice
             flash('Financial insights generated successfully', 'success')
         else:
@@ -1337,13 +1337,14 @@ def generate_insights():
         return redirect(url_for('main.financial_insights'))
 
 def _parse_insights(insights_text):
-    """Return the AI insights text for display."""
-    from utils.insights_display import plain_insights_text
+    """Return Key Insights display text via the §3 contract parser (embedder tests)."""
+    from utils.insights_contract import parse_financial_insights_contract, _sanitize_key_from_bullets
 
     try:
         if not insights_text:
             return "No insights available."
-        return plain_insights_text(insights_text)
+        parsed = parse_financial_insights_contract(insights_text)
+        return _sanitize_key_from_bullets(parsed['sections'].get('key_insights') or [])
     except Exception as e:
         logger.error(f"Error parsing insights: {str(e)}")
         return "Unable to parse insights."
@@ -1369,8 +1370,6 @@ def _extract_risk_factors(insights_text):
                 in_risk_section = False
         if risk_factors:
             return plain_insights_list(risk_factors)
-        if insights_text:
-            return [plain_insights_text(insights_text[:200])]
         return []
     except Exception:
         return []
@@ -1838,13 +1837,24 @@ def generate_insights_api():
         
         # Generate insights using AI
         insights_generator = FinancialInsightsGenerator()
-        insights = insights_generator.generate_insights(transaction_data)
-
+        from services.statement_insights import analyze_statement_transactions
+        from utils.insights_contract import assemble_financial_insights_payload
         from utils.insights_display import sanitize_generate_insights_api_payload
+
+        generator_dict = insights_generator.generate_insights(transaction_data)
+        route_stmt = analyze_statement_transactions(transaction_data)
+        gen_stmt = generator_dict.get('statement_analysis')
+        merged_stmt = gen_stmt if gen_stmt is not None else route_stmt
+        if generator_dict.get('success'):
+            assembled = assemble_financial_insights_payload(
+                generator_dict, statement_analysis=merged_stmt, for_api=True)
+            insights_body = {**generator_dict, **assembled}
+        else:
+            insights_body = generator_dict
 
         return jsonify(sanitize_generate_insights_api_payload({
             'transactions': transaction_data,
-            'insights': insights,
+            'insights': insights_body,
         }))
         
     except Exception as e:

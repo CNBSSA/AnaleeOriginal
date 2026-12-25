@@ -195,6 +195,20 @@ document.addEventListener('DOMContentLoaded', function() {
                 };
             }
 
+            if (result.success && result.requires_review) {
+                progressBar.style.width = '100%';
+                progressBar.textContent = '100%';
+                statusText.textContent = 'File read — review rows before importing.';
+                statusDiv.className = 'alert alert-info';
+                const reviewUrl = result.review_url;
+                if (reviewUrl) {
+                    setTimeout(() => { window.location.href = reviewUrl; }, 800);
+                } else {
+                    throw new Error('Review URL missing from server response.');
+                }
+                return;
+            }
+
             if (result.success) {
                 progressBar.style.width = '100%';
                 progressBar.textContent = '100%';

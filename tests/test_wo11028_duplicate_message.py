@@ -37,6 +37,12 @@ def _upload_csv(client, bank_id, name, content: bytes):
     )
 
 
+def _confirm_staged(client, bank_id, body):
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    return confirm_spreadsheet_review(client, bank_id, body)
+
+
 def test_duplicate_upload_refused_with_truthful_existing_import_message(canary_app):
     from models import Transaction, UploadedFile, db
 
@@ -45,7 +51,10 @@ def test_duplicate_upload_refused_with_truthful_existing_import_message(canary_a
         b'Date,Description,Amount\n'
         b'2025-04-01,DUP LINE,100.00\n'
     )
-    assert _upload_csv(client, bank_id, 'april-stmt.csv', csv_bytes).json['success'] is True
+    first = _upload_csv(client, bank_id, 'april-stmt.csv', csv_bytes).get_json()
+    assert first.get('success') is True
+    assert first.get('requires_review') is True
+    _confirm_staged(client, bank_id, first)
 
     with canary_app.app_context():
         count_after_first = Transaction.query.filter_by(user_id=uid).count()
@@ -91,7 +100,7 @@ def test_partial_duplicate_csv_imports_new_rows_with_skip_note(canary_app):
     )
     r1 = _upload_csv(client, bank_id, 'first.csv', first)
     assert r1.status_code == 200
-    assert r1.json.get('success') is True
+    _confirm_staged(client, bank_id, r1.get_json())
 
     with canary_app.app_context():
         count_after_first = Transaction.query.filter_by(user_id=uid).count()
@@ -102,10 +111,15 @@ def test_partial_duplicate_csv_imports_new_rows_with_skip_note(canary_app):
     body = r2.get_json()
     assert body.get('success') is True, body
     assert body.get('duplicate_refused') is not True
-    assert not body.get('requires_confirmation'), body
+    assert body.get('requires_review') is True, body
 
-    notes = ' '.join(body.get('processing_notes') or [])
-    assert 'Skipped' in notes and 'already in your books' in notes, notes
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    include = {
+        i for i, row in enumerate(body['review_rows'])
+        if row['description'] == 'NEW LINE'
+    }
+    confirm_spreadsheet_review(client, bank_id, body, include_indexes=include)
 
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=uid).count() == count_after_first + 1
@@ -127,9 +141,11 @@ def test_different_file_still_imports(canary_app):
         b'Date,Description,Amount\n'
         b'2025-04-02,LINE B,20.00\n'
     )
-    assert _upload_csv(client, bank_id, 'a.csv', first).json['success'] is True
+    a_body = _upload_csv(client, bank_id, 'a.csv', first).get_json()
+    assert a_body.get('success') is True
+    _confirm_staged(client, bank_id, a_body)
     r = _upload_csv(client, bank_id, 'b.csv', second)
     assert r.status_code == 200
-    assert r.json.get('success') is True
+    _confirm_staged(client, bank_id, r.get_json())
     with canary_app.app_context():
         assert Transaction.query.filter_by(user_id=uid).count() == 2

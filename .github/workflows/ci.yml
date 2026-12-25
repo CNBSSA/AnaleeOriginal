@@ -77,3 +77,5 @@ jobs:
         run: python -m flask db upgrade
       - name: Verify migrated schema
         run: pytest tests/test_postgres_migrations.py -q
+      - name: Staged spreadsheet confirm race (PostgreSQL)
+        run: pytest tests/test_wo11492_staged_confirm_race.py -k "rule_concurrent or rule_confirm_racing" -q

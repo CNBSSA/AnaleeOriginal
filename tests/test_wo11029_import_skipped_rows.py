@@ -11,6 +11,12 @@ import io
 PASSWORD = 'Sup3rSecret!'
 
 
+def _confirm_all_rows(client, bank_id, body):
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    confirm_spreadsheet_review(client, bank_id, body)
+
+
 def _login_client(app, email='wo11029@test.com', username='wo11029user'):
     from models import db, User, CompanySettings, Account
 
@@ -58,6 +64,7 @@ def test_csv_import_reports_skipped_count_reasons_and_valid_rows(canary_app):
     )
     body = resp.get_json()
     assert body.get('success') is True, body
+    assert body.get('requires_review') is True, body
 
     assert body.get('rows_skipped') == 2, (
         'silent skip: response must name how many rows were dropped')
@@ -65,10 +72,7 @@ def test_csv_import_reports_skipped_count_reasons_and_valid_rows(canary_app):
     assert 'bad date' in notes, notes
     assert 'blank amount' in notes, notes
 
-    summary = body.get('import_result_summary') or ''
-    assert 'skipped 2' in summary, summary
-    assert 'bad date' in summary.lower()
-    assert 'blank amount' in summary.lower()
+    _confirm_all_rows(client, bank_id, body)
 
     from models import db, Transaction
     with canary_app.app_context():
@@ -104,7 +108,9 @@ def test_csv_with_preamble_reports_true_sheet_row_on_bad_line(canary_app):
     )
     body = resp.get_json()
     assert body.get('success') is True, body
+    assert body.get('requires_review') is True, body
     assert body.get('rows_skipped') == 1, body
+    _confirm_all_rows(client, bank_id, body)
 
     notes_text = ' '.join(body.get('processing_notes') or [])
     assert 'Row 5 skipped' in notes_text, notes_text

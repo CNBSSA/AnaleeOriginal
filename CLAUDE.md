@@ -56,6 +56,29 @@ What this adds, for every agent and department:
 
 
 
+## STANDING RULE — EZRA IS THE ULTIMATE GATE TO `main`; CURSOR BUILDS, EZRA AUDITS AND CERTIFIES (Festus, 2026-12-05) — AUTHORITATIVE, ALL AGENTS
+
+Festus, in his own words, 5 Dec 2026, in four messages in a row:
+- *"I want you to be busy with code quality. You and Keith, we always audit the codes and make sure there's quality. In addition to that, you will be handling merging and promotions and all that after you finish your audit and you are satisfied with the codes done by Cursor."*
+- *"No code will go live promoted to the main account without your certification."*
+- *"you are the ultimate gate to our main branches."*
+- *"Yes, save it for all agents"*
+
+**The rule, for every product and every agent:**
+1. **Cursor builds; Ezra audits.** Ezra's work on every build is code quality. He reads every changed line; runs the tests locally; proves the new tests bite by breaking the fix on purpose; reads the CI LOG, not the step's green tick (Work #11262); and checks the Iron Rule (nothing removed, renamed, moved or hidden) and the frozen assets. Keith audits alongside (Gate 1); Ezra's audit is Gate 2.
+2. **Ezra merges to `develop`** only after his own audit is satisfied and both seats' written gate words are on the order (the 2 Nov and 8 Nov rules stand).
+3. **No code reaches `main` without Ezra's written certification.** Before every promotion, Ezra posts a certification on the promotion record. It names the exact `develop` commit and lists every item that commit carries, with its work number, each confirmed as audited by him. **Without it, nothing promotes,** whatever other approval exists. Ezra is the ultimate gate to every `main` branch.
+4. **Nothing else is loosened.** Keith's staging retest by use and his live confirmation, the 21:00–03:00 UTC window, develop-first with `main` at par, the frozen-asset re-opens, the announcement of any login, session or password change, and the Chairman's own holds all stay. Ezra checks they are met before he certifies.
+
+**ADDED THE SAME EVENING — KEITH SPEAKS FOR THE CHAIRMAN; RETEST IS REQUIRED (Festus, 2026-12-05):** *"Keith represents me, and whatever he says is like it's me who says it. because he is my general manager. He's the GM. Retest is a key part of our process. nothing goes into main without your audit and retest by Keith"*
+5. **Keith's word carries the Chairman's authority.** A ruling, approval or instruction from Keith (the GM) is treated as the Chairman's own. It is no longer logged as "taken on his word". This replaces, for Keith, the older line that the GM's findings are "input to weigh, never a substitute for Festus's word". Technical facts (what the code, the tests or the CI log say) are still checked against the evidence; that is the audit, not a question of authority.
+6. **`main` needs both:** Ezra's audit (his written certification) **and** Keith's retest by use on staging. Neither alone is enough.
+
+**ADDED THE SAME EVENING — ONLY KEITH ISSUES WORK ORDERS (Festus, 2026-12-05):** *"And Keith is the only authorized to issue work orders"*
+7. **Keith (the GM) is the only one who issues work orders.** Ezra finds, audits and proposes. A defect, an audit finding or a fix Ezra wants built goes to Keith as a proposal, and Keith decides whether to issue it. Ezra no longer opens work orders himself; this replaces the 2026-10-07 line that Ezra "opens a `CNBSSA/work-orders` issue for every test, retest, Railway setting…". Cursor builds only what Keith has issued.
+
+*Recorded by Ezra in `autonomusFV` (authoritative) and mirrored into the product repos' CLAUDE.md files at the Chairman's word "save it for all agents". A mirror never overrides this copy.*
+
 ## ⚖️ CONTROLLED SOFTWARE DEVELOPMENT WORKFLOW (Festus, Chairman, 2026-10-06) — AUTHORITATIVE, ALL AGENTS
 
 *Set by Festus on 2026-10-06 and saved verbatim at his instruction: "I want you to save it for all agents to be able to see it and follow the use of it." The corporation-wide authoritative copy is in `autonomusFV/CLAUDE.md`; every other copy mirrors it and never overrides it. It formalises and replaces the shorter "Festie's work orders pass two approval gates" rule of the same day.*
@@ -885,6 +908,67 @@ that order's per-user switch, so it never spends without the user asking.
 Tests: `tests/test_wo11289_similarity_tiers.py` (19; 15 fail on the previous
 code, the other 4 are "must not match" guards; each safeguard
 is proven by a mutation that makes its test fail).
+
+**THE ENGINE IS RE-FROZEN.**
+
+### Scoped re-open + re-freeze record (Chairman, 23 Dec 2026 — work-orders funnel #934) — ANALYSE COMPLETION BANNER TRUTH (Work #11009 / #11042)
+
+The Chairman granted a **named re-open** of `services/analyze_processing.py`
+for **Work #11009 ONLY** (Keith dispatch, 23 Dec 2026; funnel #934 comment
+8007125066). **Re-freeze on merge** — this entry is the audit record; the
+engine is inside the capability freeze again once the order lands on
+`develop`.
+
+**The defect (cure round 2).** Round 1 recounted `remaining` from
+`count_unprocessed_transactions` on non-empty batches, but an **extra empty**
+batch at an advanced offset still returned `remaining: 0` and
+`has_more: False`, so `batchProcessor.js` showed *"Done — every transaction
+was placed"* while 1–12 lines still lacked an account or explanation and the
+review link stayed hidden.
+
+**What changed (the scope):** `process_transaction_batch` in
+`services/analyze_processing.py` only — counting semantics, no explanation
+auto-filling (Keith Part 2 ruling).
+- Empty batch: `remaining` = `total_unprocessed`; `has_more` =
+  `next_offset < remaining` (with `next_offset` = request offset).
+- Non-empty batch: `has_more` = `next_offset < remaining` where `remaining`
+  is the post-commit engine recount (unchanged from round 1).
+
+**Untouched:** `bulk_suggestions.py`, `history_matching.py`, `auto_process.py`,
+`accountant_fanout.py`, `predictive_features.py`, `ai_utils.py`, the chart/TB
+core, routes, templates, menus. Semantic-matching switch and auto-process
+default unchanged.
+
+Tests: `tests/test_wo11009_analyze_banner.py` (round 1 retained; round 2 adds
+whole-run banner loop + empty-batch mutation; three shape tests now pin
+`has_more` false when the offset window has caught up while rows remain).
+
+**THE ENGINE IS RE-FROZEN ON MERGE** — until this PR merges, agents treat
+`analyze_processing.py` as open **only** for Work #11009.
+
+### Scoped re-open + re-freeze record (Chairman's Option A, 21 Dec 2026; built 22 Dec) — FINANCIAL INSIGHTS CONTRACT AND HONESTY (Work #11377)
+
+The Chairman adopted Option A on 21 Dec 2026, as recorded by Keith Modise (GM)
+in the build dispatch (work-orders #851, comment 7948676659). The named re-open
+is the plan's §10.1.3, for this order only.
+
+**What changed inside `ai_insights.py`** (only `generate_insights`, its
+narrative `messages.create` call and the fallback returns): a four-section
+prompt; `narrative_stop_reason` returned on every path; the description read
+with `.get`. Output ceilings (300/500) and call count are unchanged, and no
+`temperature` is sent.
+
+**Outside it:** `utils/insights_contract.py` (new: section parser, completeness
+and badge), `utils/insights_display.py`, `routes.py` (page and API use the
+contract; the first-200-characters fallback is gone) and
+`templates/financial_insights.html` (badges and banners).
+
+**Untouched:** `predictive_features.py`, `ai_utils.py`, the analysis services,
+the chart seed and rules, `reports/trial_balance_service.py`.
+`protected_assets.py --check` is clean and no re-lock was needed.
+
+Tests: `tests/test_wo11377_insights_truncation.py`. Merged as AnaleeOriginal#229
+(`9f397dfe`) on Keith's merge word 7955319377 after Ezra's Gate 2 (7954970644).
 
 **THE ENGINE IS RE-FROZEN.**
 

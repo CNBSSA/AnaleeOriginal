@@ -91,7 +91,14 @@ def _finish_setup_with_one_upload(app, client, email):
         headers=_JSON_HEADERS,
     )
     assert first.status_code == 200
-    assert first.get_json().get("success") is True
+    body = first.get_json()
+    assert body.get("success") is True
+    assert body.get("requires_review") is True
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    review = client.get(f'/bank-statements/upload/review/{body["staging_id"]}')
+    csrf = _csrf_fields(review.get_data(as_text=True))['csrf_token']
+    confirm_spreadsheet_review(client, bank_id, body, csrf_token=csrf)
     with app.app_context():
         assert UploadedFile.query.filter_by(user_id=uid).count() == 1
     return uid, bank_id

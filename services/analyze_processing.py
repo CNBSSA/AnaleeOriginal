@@ -283,8 +283,11 @@ def process_transaction_batch(
         return {
             'success': True, 'processed': 0, 'offset': offset,
             'next_offset': offset, 'applied': 0, 'explained': 0,
-            'total_unprocessed': total_unprocessed, 'remaining': 0,
-            'has_more': False, 'results': [],
+            'total_unprocessed': total_unprocessed,
+            # Work #11009 cure 2: empty window must not zero the banner count.
+            'remaining': total_unprocessed,
+            'has_more': offset < total_unprocessed,
+            'results': [],
             'ai_online': True,
         }
 
@@ -387,7 +390,11 @@ def process_transaction_batch(
         if has_real_account_assignment(txn) and (txn.explanation or '').strip()
     )
     next_offset = offset + (processed_count - completed)
-    remaining = max(0, total_unprocessed - completed - next_offset)
+    # Banner + JS completion read this — must match the page's unprocessed_count
+    # (count_unprocessed_transactions), not a batch-window estimate. The old
+    # ``total_unprocessed - completed - next_offset`` arithmetic falsely hit 0
+    # while rows still lacked an account or explanation (Work #11009 / #11042).
+    remaining = count_unprocessed_transactions(file_id, user_id)
 
     payload = {
         'success': True,
@@ -399,7 +406,7 @@ def process_transaction_batch(
         'from_history': from_history_count,
         'total_unprocessed': total_unprocessed,
         'remaining': remaining,
-        'has_more': remaining > 0,
+        'has_more': next_offset < remaining,
         'results': results,
         'ai_online': ai_online,
     }

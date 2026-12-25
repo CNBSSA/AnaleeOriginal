@@ -153,7 +153,15 @@ def test_login_only_can_finish_setup_when_entitlement_enforced(canary_app, monke
         headers={"X-Requested-With": "XMLHttpRequest"},
     )
     assert up.status_code == 200, up.get_data(as_text=True)[:400]
-    assert up.json.get("success") is True
+    up_body = up.get_json()
+    assert up_body.get("success") is True
+    assert up_body.get("requires_review") is True
+    from spreadsheet_confirm_helpers import confirm_spreadsheet_review
+
+    review = client.get(
+        f'/bank-statements/upload/review/{up_body["staging_id"]}')
+    csrf = _csrf_fields(review.get_data(as_text=True))['csrf_token']
+    confirm_spreadsheet_review(client, bank_id, up_body, csrf_token=csrf)
 
     # Second upload is still blocked for a non-subscriber.
     refresh = client.get("/bank-statements/upload")

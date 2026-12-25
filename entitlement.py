@@ -117,6 +117,8 @@ def read_only_allowed(method, endpoint):
 SETUP_FUNNEL_WRITE_ENDPOINTS = frozenset({
     "main.company_settings",
     "bank_statements.upload",
+    "bank_statements.confirm_upload",
+    "bank_statements.cancel_staged_upload",
     "ocr.upload_statement",
     "ocr.confirm_receipt",
 })
@@ -188,6 +190,8 @@ def setup_funnel_write_allowed(method, endpoint, user) -> bool:
         return not company_setup_complete(uid)
     if ep in (
         "bank_statements.upload",
+        "bank_statements.confirm_upload",
+        "bank_statements.cancel_staged_upload",
         "ocr.upload_statement",
         "ocr.confirm_receipt",
     ):
